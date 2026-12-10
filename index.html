@@ -89,6 +89,11 @@
         .custom-marker .flag {
             font-size: 18px; line-height: 1; display: block;
         }
+        /* country flags are drawn inline, not emoji: Windows has no flag glyphs */
+        .custom-marker .flag svg {
+            display: block; width: 22px; height: 14.7px;
+            border-radius: 2px; box-shadow: 0 0 0 0.5px rgba(0,0,0,0.3);
+        }
         /* Label: default right side */
         .custom-marker .mname {
             position: absolute;
@@ -711,7 +716,7 @@
 <header>
     <span>🍜</span>
     <h1>Irvine Food Map</h1>
-    <span id="app-ver">3.2</span>
+    <span id="app-ver">3.3</span>
     <button id="route-btn" onclick="openRouteModal()" title="沿途找餐厅">🧭</button>
     <button id="add-btn" onclick="openNewForm()" title="添加餐厅">＋</button>
 </header>
@@ -1223,12 +1228,20 @@
     let recentTags = JSON.parse(localStorage.getItem('recentTags') || '[]');
 
     // ② Cuisine → flag emoji
+    const FLAG_SVG = {
+        cn: '<svg viewBox="0 0 30 20" xmlns="http://www.w3.org/2000/svg"><rect width="30" height="20" fill="#de2910"/><polygon points="5.00,2.00 5.67,4.07 7.85,4.07 6.09,5.35 6.76,7.43 5.00,6.15 3.24,7.43 3.91,5.35 2.15,4.07 4.33,4.07" fill="#ffde00"/><polygon points="10.39,1.08 10.33,1.80 11.00,2.09 10.29,2.25 10.22,2.97 9.85,2.35 9.14,2.52 9.62,1.97 9.25,1.34 9.91,1.63" fill="#ffde00"/><polygon points="12.71,3.29 12.38,3.94 12.89,4.45 12.17,4.34 11.84,4.99 11.73,4.27 11.01,4.16 11.66,3.83 11.55,3.11 12.06,3.62" fill="#ffde00"/><polygon points="12.94,6.66 12.37,7.11 12.62,7.79 12.01,7.38 11.44,7.83 11.64,7.13 11.04,6.72 11.76,6.70 11.97,6.00 12.21,6.68" fill="#ffde00"/><polygon points="11.00,9.09 10.29,9.25 10.22,9.97 9.85,9.35 9.14,9.52 9.62,8.97 9.25,8.34 9.91,8.63 10.39,8.08 10.33,8.80" fill="#ffde00"/></svg>',
+        jp: '<svg viewBox="0 0 30 20" xmlns="http://www.w3.org/2000/svg"><rect width="30" height="20" fill="#fff"/><circle cx="15" cy="10" r="6" fill="#bc002d"/></svg>',
+        kr: '<svg viewBox="0 0 30 20" xmlns="http://www.w3.org/2000/svg"><rect width="30" height="20" fill="#fff"/><path d="M9 10a6 6 0 0 1 12 0z" fill="#cd2e3a"/><path d="M9 10a6 6 0 0 0 12 0z" fill="#0047a0"/><circle cx="12" cy="10" r="3" fill="#cd2e3a"/><circle cx="18" cy="10" r="3" fill="#0047a0"/><g fill="#000"><rect x="2" y="4" width="4" height="0.8"/><rect x="2" y="5.4" width="4" height="0.8"/><rect x="24" y="4" width="4" height="0.8"/><rect x="24" y="5.4" width="4" height="0.8"/><rect x="2" y="14" width="4" height="0.8"/><rect x="2" y="15.4" width="4" height="0.8"/><rect x="24" y="14" width="4" height="0.8"/><rect x="24" y="15.4" width="4" height="0.8"/></g></svg>',
+        vn: '<svg viewBox="0 0 30 20" xmlns="http://www.w3.org/2000/svg"><rect width="30" height="20" fill="#da251d"/><polygon points="15.00,4.00 16.35,8.15 20.71,8.15 17.18,10.71 18.53,14.85 15.00,12.29 11.47,14.85 12.82,10.71 9.29,8.15 13.65,8.15" fill="#ff0"/></svg>',
+        th: '<svg viewBox="0 0 30 20" xmlns="http://www.w3.org/2000/svg"><rect width="30" height="20" fill="#a51931"/><rect y="3.33" width="30" height="13.34" fill="#f4f5f8"/><rect y="6.67" width="30" height="6.66" fill="#2d2a4a"/></svg>',
+        us: '<svg viewBox="0 0 30 20" xmlns="http://www.w3.org/2000/svg"><rect width="30" height="20" fill="#fff"/><rect y="0.00" width="30" height="1.54" fill="#b22234"/><rect y="3.08" width="30" height="1.54" fill="#b22234"/><rect y="6.15" width="30" height="1.54" fill="#b22234"/><rect y="9.23" width="30" height="1.54" fill="#b22234"/><rect y="12.31" width="30" height="1.54" fill="#b22234"/><rect y="15.38" width="30" height="1.54" fill="#b22234"/><rect y="18.46" width="30" height="1.54" fill="#b22234"/><rect width="12" height="10.77" fill="#3c3b6e"/><circle cx="1.60" cy="1.40" r="0.5" fill="#fff"/><circle cx="3.50" cy="1.40" r="0.5" fill="#fff"/><circle cx="5.40" cy="1.40" r="0.5" fill="#fff"/><circle cx="7.30" cy="1.40" r="0.5" fill="#fff"/><circle cx="9.20" cy="1.40" r="0.5" fill="#fff"/><circle cx="11.10" cy="1.40" r="0.5" fill="#fff"/><circle cx="1.60" cy="3.15" r="0.5" fill="#fff"/><circle cx="3.50" cy="3.15" r="0.5" fill="#fff"/><circle cx="5.40" cy="3.15" r="0.5" fill="#fff"/><circle cx="7.30" cy="3.15" r="0.5" fill="#fff"/><circle cx="9.20" cy="3.15" r="0.5" fill="#fff"/><circle cx="11.10" cy="3.15" r="0.5" fill="#fff"/><circle cx="1.60" cy="4.90" r="0.5" fill="#fff"/><circle cx="3.50" cy="4.90" r="0.5" fill="#fff"/><circle cx="5.40" cy="4.90" r="0.5" fill="#fff"/><circle cx="7.30" cy="4.90" r="0.5" fill="#fff"/><circle cx="9.20" cy="4.90" r="0.5" fill="#fff"/><circle cx="11.10" cy="4.90" r="0.5" fill="#fff"/><circle cx="1.60" cy="6.65" r="0.5" fill="#fff"/><circle cx="3.50" cy="6.65" r="0.5" fill="#fff"/><circle cx="5.40" cy="6.65" r="0.5" fill="#fff"/><circle cx="7.30" cy="6.65" r="0.5" fill="#fff"/><circle cx="9.20" cy="6.65" r="0.5" fill="#fff"/><circle cx="11.10" cy="6.65" r="0.5" fill="#fff"/><circle cx="1.60" cy="8.40" r="0.5" fill="#fff"/><circle cx="3.50" cy="8.40" r="0.5" fill="#fff"/><circle cx="5.40" cy="8.40" r="0.5" fill="#fff"/><circle cx="7.30" cy="8.40" r="0.5" fill="#fff"/><circle cx="9.20" cy="8.40" r="0.5" fill="#fff"/><circle cx="11.10" cy="8.40" r="0.5" fill="#fff"/></svg>',
+    };
     const CUISINE_FLAG = {
-        '中餐':'🇨🇳','川菜':'🇨🇳','粤菜':'🇨🇳','火锅':'🇨🇳','湘菜':'🇨🇳','东北菜':'🇨🇳','上海菜':'🇨🇳',
-        '日料':'🇯🇵','寿司':'🇯🇵','拉面':'🇯🇵','日本':'🇯🇵',
-        '韩餐':'🇰🇷','韩国':'🇰🇷','部队锅':'🇰🇷','烧烤':'🇰🇷',
-        '越南菜':'🇻🇳','越南':'🇻🇳','泰餐':'🇹🇭','泰国':'🇹🇭',
-        '美式':'🇺🇸','汉堡':'🇺🇸','美国':'🇺🇸','美餐':'🇺🇸',
+        '中餐':FLAG_SVG.cn,'川菜':FLAG_SVG.cn,'粤菜':FLAG_SVG.cn,'火锅':FLAG_SVG.cn,'湘菜':FLAG_SVG.cn,'东北菜':FLAG_SVG.cn,'上海菜':FLAG_SVG.cn,
+        '日料':FLAG_SVG.jp,'寿司':FLAG_SVG.jp,'拉面':FLAG_SVG.jp,'日本':FLAG_SVG.jp,
+        '韩餐':FLAG_SVG.kr,'韩国':FLAG_SVG.kr,'部队锅':FLAG_SVG.kr,'烧烤':FLAG_SVG.kr,
+        '越南菜':FLAG_SVG.vn,'越南':FLAG_SVG.vn,'越南餐':FLAG_SVG.vn,'泰餐':FLAG_SVG.th,'泰国':FLAG_SVG.th,
+        '美式':FLAG_SVG.us,'汉堡':FLAG_SVG.us,'美国':FLAG_SVG.us,'美餐':FLAG_SVG.us,
         '奶茶':'🧋','珍珠奶茶':'🧋',
         '咖啡':'☕','cafe':'☕',
         '甜点':'🍰','甜品':'🍰',
