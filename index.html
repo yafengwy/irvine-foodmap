@@ -1,0 +1,2735 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"/>
+    <title>🍜 Irvine Food Map</title>
+    <meta name="apple-mobile-web-app-title" content="Irvine Food Map">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#e8472a">
+    <meta property="og:title" content="Irvine Food Map"/>
+    <meta property="og:description" content="Irvine Food Map"/>
+    <meta property="og:type" content="website"/>
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        html, body { height: 100%; width: 100%; }
+        html, body { height: 100dvh; }
+        html { background: #e8472a; }
+        body {
+            font-family: -apple-system, 'Segoe UI', 'PingFang SC', sans-serif;
+            /* same orange as the header, so any strip iOS reserves for the
+               status bar blends into it instead of showing as a pale band */
+            background: #e8472a; color: #333;
+            overflow: hidden; display: flex; flex-direction: column;
+        }
+
+        /* ── Header ── */
+        header {
+            /* vertical gradient: the whole top edge is #e8472a, the same colour the
+               page background paints into any status-bar strip iOS reserves, so the
+               two meet with no visible seam */
+            background: linear-gradient(180deg, #e8472a, #f07f3c);
+            color: white;
+            /* no safe-area padding on top: on the inner portrait screen that inset
+               is huge and doubled the header's height */
+            padding: 14px
+                     calc(16px + env(safe-area-inset-right, 0px))
+                     14px
+                     calc(16px + env(safe-area-inset-left, 0px));
+            display: flex; align-items: center; gap: 10px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.2); flex-shrink: 0; z-index: 100;
+        }
+        header h1 { font-size: 1.2rem; font-weight: 700; white-space: nowrap; }
+        header span { font-size: 1.4rem; }
+        header button { flex-shrink: 0; }
+        /* Cover screen (short + relatively wide, e.g. iPhone Duo outer screen):
+           the system overlay sits on top of the page there, so keep a little
+           extra room on the right — never stacked on the safe-area inset. */
+        @media (max-width: 600px) and (min-aspect-ratio: 3/5) {
+            header { padding-right: max(calc(16px + env(safe-area-inset-right, 0px)), 18%); }
+        }
+        /* Inner screen held upright: same idea, the overlay paints over the page
+           and the right-hand safe-area inset is 0 there. */
+        @media (min-width: 601px) and (max-aspect-ratio: 1/1) and (pointer: coarse) {
+            header { padding-right: max(calc(16px + env(safe-area-inset-right, 0px)), 21%); }
+        }
+
+        .main-content { display: flex; flex: 1; overflow: hidden; }
+
+        /* ── Left Panel ── */
+        .left-panel {
+            width: 380px; background: white;
+            box-shadow: 2px 0 8px rgba(0,0,0,0.1);
+            z-index: 10; display: flex; flex-direction: column;
+            overflow-y: auto; padding: 16px; gap: 16px;
+        }
+
+        /* ── Map ── */
+        #map-container { flex: 1; position: relative; }
+        #map { width: 100%; height: 100%; background: #e0e0e0; }
+
+        /* ── Custom Marker ──
+           The .custom-marker div is ONLY the icon (18px).
+           AdvancedMarkerElement anchors the bottom-center of this div
+           at the exact geographic coordinate, so the icon is always
+           pinned correctly regardless of label direction or spread offset.
+           The label is positioned ABSOLUTELY outside the container so it
+           never affects the anchor point.
+        */
+        .custom-marker {
+            position: relative;
+            display: inline-block;
+            cursor: pointer;
+            filter: drop-shadow(0 1px 3px rgba(0,0,0,0.35));
+        }
+        .custom-marker .flag {
+            font-size: 18px; line-height: 1; display: block;
+        }
+        /* Label: default right side */
+        .custom-marker .mname {
+            position: absolute;
+            top: 0;
+            left: calc(100% + 3px);
+            font-size: 11px; font-weight: 600; color: #222;
+            background: rgba(255,255,255,0.88);
+            padding: 2px 5px; border-radius: 4px;
+            /* Each inner <span> is white-space:nowrap so words/chars never break mid-line.
+               The outer box has no max-width — width is driven by the widest span. */
+            line-height: 1.35;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+        }
+        /* Label on left side */
+        .custom-marker.lbl-left .mname {
+            left: auto;
+            right: calc(100% + 3px);
+        }
+
+        /* ── Form Section ── */
+        .form-section { border-bottom: 1px solid #eee; padding-bottom: 16px; }
+        .form-toggle-header {
+            display: flex; align-items: center; justify-content: space-between;
+            cursor: pointer; user-select: none;
+        }
+        .form-toggle-header h2 {
+            font-size: 1.1rem; color: #e8472a;
+            display: flex; align-items: center; gap: 8px;
+        }
+        .toggle-icon {
+            font-size: 1.2rem; color: #e8472a;
+            transition: transform 0.25s;
+            line-height: 1;
+        }
+        .toggle-icon.open { transform: rotate(45deg); }
+
+        .form-body { margin-top: 14px; }
+        .form-body label {
+            display: block; font-size: 0.9rem; color: #555;
+            margin-bottom: 5px; font-weight: 600;
+        }
+        .form-body input[type="text"],
+        .form-body textarea {
+            width: 100%; padding: 10px 12px; margin-bottom: 14px;
+            border: 1px solid #ddd; border-radius: 8px;
+            font-size: 1rem; font-family: inherit;
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }
+        .form-body input[type="text"]:focus,
+        .form-body textarea:focus {
+            border-color: #e8472a;
+            box-shadow: 0 0 0 3px rgba(232,71,42,0.15); outline: none;
+        }
+        .form-body textarea {
+            min-height: 42px; max-height: 42px; resize: none; overflow-y: auto;
+        }
+
+        /* Submit / Cancel */
+        .submit-btn {
+            width: 100%; background: linear-gradient(90deg,#f07f3c,#e8472a);
+            color: white; border: none; padding: 12px 0; border-radius: 8px;
+            font-size: 1.05rem; font-weight: 600; cursor: pointer;
+            transition: opacity 0.2s; display: flex; align-items: center;
+            justify-content: center; gap: 8px;
+        }
+        .submit-btn:hover { opacity: 0.9; }
+        .submit-btn.editing { background: linear-gradient(90deg,#66bb6a,#43a047); }
+        .cancel-btn {
+            width: 100%; background: #f0f0f0; color: #555; border: none;
+            padding: 10px 0; border-radius: 8px; font-size: 0.95rem;
+            font-weight: 600; cursor: pointer; margin-top: 8px; transition: background 0.2s;
+        }
+        .cancel-btn:hover { background: #e0e0e0; }
+
+        /* Tag input in form */
+        .tag-input-group { display: flex; gap: 8px; margin-bottom: 10px; align-items: center; }
+        .tag-input-group input { flex: 1; margin-bottom: 0 !important; }
+        .tag-input-group button {
+            background: #66bb6a; color: white; border: none;
+            padding: 10px 14px; border-radius: 8px; cursor: pointer;
+            font-size: 0.9rem; transition: background 0.2s; white-space: nowrap;
+        }
+        .tag-input-group button:hover { background: #5cb85c; }
+        .current-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+        .current-tags .tag-chip {
+            background: #2196f3; color: white;
+            padding: 5px 10px; border-radius: 12px; font-size: 0.85rem;
+            display: flex; align-items: center; gap: 5px;
+        }
+        .current-tags .remove-tag {
+            background: none; border: none; color: white;
+            cursor: pointer; font-weight: bold; font-size: 1rem; line-height: 1; padding: 0;
+        }
+        .current-tags .remove-tag:hover { opacity: 0.8; }
+
+        /* Status / Loader */
+        .status-msg {
+            padding: 10px; margin-top: 12px; border-radius: 8px;
+            font-size: 0.88rem; text-align: center; display: none;
+        }
+        .status-msg.success { background: #e8f5e9; color: #388e3c; display: block; }
+        .status-msg.error   { background: #ffebee; color: #d32f2f; display: block; }
+        .loader {
+            border: 3px solid #f3f3f3; border-top: 3px solid #f07f3c;
+            border-radius: 50%; width: 20px; height: 20px;
+            animation: spin 1s linear infinite; display: none; margin: 12px auto 0;
+        }
+        .loader.visible { display: block; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* ── Local / All toggle ── */
+        .scope-toggle {
+            display: flex; gap: 0; border-radius: 20px; overflow: hidden;
+            border: 1.5px solid #e8472a; flex-shrink: 0;
+        }
+        .scope-btn {
+            padding: 3px 12px; font-size: 0.8rem; font-weight: 600;
+            border: none; cursor: pointer; background: white; color: #e8472a;
+            transition: background 0.15s, color 0.15s;
+        }
+        .scope-btn.active { background: #e8472a; color: white; }
+        .scope-btn:first-child { border-right: 1.5px solid #e8472a; }
+        .filter-section { border-bottom: 1px solid #eee; padding-bottom: 16px; }
+        .filter-section h2 {
+            font-size: 1.05rem; color: #e8472a; margin-bottom: 12px;
+            display: flex; align-items: center; justify-content: space-between;
+        }
+        .filter-group { margin-bottom: 14px; }
+        .filter-group:last-child { margin-bottom: 0; }
+        .filter-group h3 { font-size: 0.9rem; color: #666; margin-bottom: 8px; }
+        .chip-group { display: flex; flex-wrap: wrap; gap: 8px; }
+        .chip {
+            background: #eee; padding: 6px 12px; border-radius: 20px;
+            font-size: 0.82rem; cursor: pointer; transition: background 0.2s, color 0.2s;
+            white-space: nowrap; user-select: none;
+        }
+        .chip.active { background: #f07f3c; color: white; }
+        .chip:hover:not(.active) { background: #e0e0e0; }
+        /* Region chips: slightly bolder border to distinguish from individual cities */
+        .chip.region-chip { border: 1.5px solid #ddd; font-weight: 600; }
+        .chip.region-chip.active { background: #e8472a; border-color: #e8472a; }
+        /* City box: fixed height (3 rows), scroll inside */
+        #city-filters {
+            overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+            border: 1px solid #eee; border-radius: 10px; padding: 6px;
+            align-content: flex-start;
+        }
+        /* Pull-down-to-refresh indicator */
+        header { touch-action: none; }
+        #ptr-indicator {
+            position: fixed; left: 50%; top: 0; z-index: 10000;
+            transform: translate(-50%, -60px);
+            background: white; color: #e8472a; font-size: 0.85rem; font-weight: 600;
+            padding: 8px 16px; border-radius: 20px; box-shadow: 0 2px 10px rgba(0,0,0,0.25);
+            pointer-events: none; white-space: nowrap;
+        }
+        .clear-filters-btn {
+            background: none; border: none; color: #aaa;
+            font-size: 0.82rem; cursor: pointer;
+        }
+        .clear-filters-btn:hover { color: #e8472a; }
+
+        /* ── Tesla Supercharger button ── */
+        #tesla-btn {
+            background: white; border: 1.5px solid #ddd;
+            border-radius: 8px; padding: 2px 8px;
+            font-size: 1rem; cursor: pointer; line-height: 1.4;
+            transition: background 0.15s, border-color 0.15s;
+            flex-shrink: 0;
+        }
+        #tesla-btn.active { background: #fff3cd; border-color: #f0ad00; }
+
+        /* ── Scope toggle ── */
+        .scope-toggle {
+            display: flex; border-radius: 20px; overflow: hidden;
+            border: 1.5px solid #e8472a; flex-shrink: 0;
+        }
+        .scope-btn {
+            padding: 3px 12px; font-size: 0.8rem; font-weight: 600;
+            border: none; cursor: pointer; background: white; color: #e8472a;
+            transition: background 0.15s, color 0.15s;
+        }
+        .scope-btn.active { background: #e8472a; color: white; }
+        .scope-btn:first-child { border-right: 1.5px solid #e8472a; }
+
+        /* ⑨ Manual search row */
+        .search-row {
+            display: flex; align-items: center; gap: 8px; margin-bottom: 4px;
+        }
+        .search-row label {
+            font-size: 0.9rem; color: #666; white-space: nowrap; font-weight: 600;
+        }
+        .search-row input {
+            flex: 1; padding: 7px 10px; border: 1px solid #ddd;
+            border-radius: 8px; font-size: 0.88rem; font-family: inherit;
+            transition: border-color 0.2s;
+        }
+        .search-row input:focus { border-color: #f07f3c; outline: none; }
+
+        /* ── Restaurant List ── */
+        .restaurant-list-section { display: flex; flex-direction: column; gap: 10px; }
+        .restaurant-list-section h2 { font-size: 1.05rem; color: #e8472a; }
+
+        /* ⑦ List search box */
+        .list-search input {
+            width: 100%; padding: 7px 10px; border: 1px solid #ddd;
+            border-radius: 8px; font-size: 0.88rem; font-family: inherit;
+            transition: border-color 0.2s;
+        }
+        .list-search input:focus { border-color: #e8472a; outline: none; }
+
+        /* Rest Card */
+        .rest-card {
+            background: #fff; border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.08); margin-bottom: 14px;
+            padding: 14px 14px 12px; cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s; position: relative;
+        }
+        .rest-card:hover { transform: translateY(-2px); box-shadow: 0 4px 15px rgba(0,0,0,0.12); }
+        .rest-card .name {
+            font-size: 1.05rem; font-weight: 700; margin-bottom: 4px;
+            color: #333; padding-right: 60px;
+        }
+        .rest-card .meta { font-size: 0.82rem; color: #777; margin-bottom: 2px; }
+        .rest-card .meta a.nav-link {
+            color: #1976d2; text-decoration: none; border-bottom: 1px dotted #1976d2;
+        }
+        .rest-card .meta a.nav-link:hover { color: #e8472a; border-color: #e8472a; }
+        .rest-card .tag-cuisine {
+            display: inline-block; padding: 3px 8px; border-radius: 5px;
+            font-size: 0.75rem; font-weight: 600; margin-top: 7px; margin-bottom: 4px;
+        }
+        .c-chinese    { background: #ffebee; color: #d32f2f; }
+        .c-japanese   { background: #e3f2fd; color: #1976d2; }
+        .c-korean     { background: #e8f5e9; color: #388e3c; }
+        .c-vietnamese { background: #fffde7; color: #f9a825; }
+        .c-other      { background: #f3e5f5; color: #7b1fa2; }
+        .tags-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+        .tag-small {
+            display: inline-block; background: #e0f2f7; color: #0277bd;
+            padding: 3px 7px; border-radius: 10px; font-size: 0.7rem;
+        }
+        .note-text { font-size: 0.82rem; color: #888; margin-top: 5px; font-style: italic; }
+        .card-actions { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; }
+        .card-btn {
+            background: none; border: none; cursor: pointer;
+            font-size: 1rem; color: #ccc; transition: color 0.2s; padding: 2px;
+        }
+        .card-btn:hover { color: #555; }
+        .card-btn.del:hover { color: #e8472a; }
+        .card-btn.edit:hover { color: #1976d2; }
+        .empty-message { text-align: center; padding: 30px 20px; color: #888; font-size: 0.95rem; }
+
+        /* ── Geolocation button ── */
+        #locate-btn {
+            position: absolute;
+            bottom: 24px; left: 12px;
+            width: 42px; height: 42px;
+            background: white;
+            border: none; border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+            cursor: pointer;
+            font-size: 1.3rem;
+            display: flex; align-items: center; justify-content: center;
+            z-index: 50;
+            transition: box-shadow 0.2s;
+        }
+        #locate-btn:hover { box-shadow: 0 4px 12px rgba(0,0,0,0.35); }
+        #locate-btn.active { background: #e8f5e9; }
+        #locate-btn.loading { animation: pulse 1s infinite; }
+        @keyframes pulse {
+            0%,100% { opacity: 1; }
+            50%      { opacity: 0.4; }
+        }
+        /* Location radius menu */
+        #radius-menu {
+            position: absolute;
+            bottom: 74px; left: 12px;
+            display: flex; flex-direction: column; gap: 6px;
+            align-items: flex-start;
+            z-index: 50;
+        }
+        .radius-opt {
+            background: rgba(232,71,42,0.92);
+            color: white;
+            font-size: 0.78rem; font-weight: 600;
+            padding: 5px 12px; border-radius: 6px;
+            cursor: pointer; white-space: nowrap;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.25);
+            border: none;
+            transition: background 0.15s;
+        }
+        .radius-opt:hover { background: rgba(200,50,20,0.95); }
+        .radius-opt.active-radius { background: rgba(50,120,50,0.92); }
+        .radius-opt.hidden { display: none; }
+        .gm-style-iw { width: 240px !important; max-width: 240px !important; }
+        .gm-style-iw-c { padding: 0 !important; border-radius: 10px !important; }
+        /* ① Hide the close-button header row that causes top whitespace */
+        .gm-style-iw-chr {
+            height: 0 !important;
+            overflow: hidden !important;
+            padding: 0 !important;
+            margin: 0 !important;
+        }
+        .gm-style-iw-chr button { display: none !important; }
+        /* Allow content scroll, remove extra padding */
+        .gm-style-iw-d {
+            overflow-y: auto !important;
+            max-height: 170px !important;
+            padding: 0 !important;
+            -webkit-overflow-scrolling: touch !important;
+        }
+        .gm-style-iw-t::after { display: none; }
+        .info-window-content {
+            padding: 10px 12px;
+            font-family: -apple-system,'PingFang SC',sans-serif; color: #333;
+        }
+        .info-window-content h4 { margin: 0 0 5px; font-size: 0.95rem; color: #e8472a; }
+        .info-window-content p { font-size: 0.82rem; margin-bottom: 3px; line-height: 1.4; }
+        .info-window-content a.iw-nav { color: #1976d2; text-decoration: none; border-bottom: 1px dotted #1976d2; }
+        .info-window-content a.iw-nav:hover { color: #e8472a; }
+
+        /* Responsive */
+        @media (max-width: 768px) {
+            .main-content { flex-direction: column; }
+            /* map 50%, panel 50% */
+            .left-panel {
+                width: 100%; height: 50vh; max-height: 50vh;
+                height: 50dvh; max-height: 50dvh;
+                order: 2; gap: 12px;
+                padding: 10px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+                transition: height 0.3s ease, max-height 0.3s ease;
+                overflow-y: auto;
+            }
+            .left-panel.collapsed {
+                height: 0 !important; max-height: 0 !important;
+                padding-top: 0; padding-bottom: 0; overflow: hidden;
+            }
+            #map-container { order: 1; flex: 1; min-height: 0; }
+
+            /* ③ Drag handle bar at top of panel */
+            .panel-handle {
+                display: flex; justify-content: center; align-items: center;
+                height: 20px; cursor: pointer; flex-shrink: 0;
+                touch-action: none;
+            }
+            .panel-handle::before {
+                content: ''; display: block;
+                width: 36px; height: 4px;
+                background: #ccc; border-radius: 2px;
+            }
+            /* ③ Restore button shown when panel is collapsed */
+            #restore-btn {
+                display: none;
+                position: fixed; bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+                left: 50%; transform: translateX(-50%);
+                background: rgba(232,71,42,0.92); color: white;
+                border: none; border-radius: 20px;
+                padding: 8px 20px; font-size: 1.1rem; cursor: pointer;
+                z-index: 1000; box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+                letter-spacing: 2px;
+            }
+            #restore-btn.visible { display: block; }
+
+            /* Restaurant list: two columns on phones */
+            #rest-list {
+                display: grid; grid-template-columns: 1fr 1fr;
+                gap: 12px; align-items: stretch;
+            }
+            #rest-list > .empty-message { grid-column: 1 / -1; }
+            #rest-list > .rest-card {
+                margin-bottom: 0; min-height: 160px;
+                padding: 12px 12px 10px;
+            }
+            #rest-list .rest-card .name {
+                font-size: 0.95rem; padding-right: 52px;
+                overflow-wrap: anywhere;
+            }
+            #rest-list .rest-card .meta,
+            #rest-list .rest-card .note-text { font-size: 0.76rem; overflow-wrap: anywhere; }
+            #rest-list .card-actions { top: 8px; right: 8px; gap: 4px; }
+            #rest-list .card-btn { font-size: 0.9rem; }
+        }
+        @media (min-width: 769px) {
+            .panel-handle { display: none; }
+            #restore-btn { display: none !important; }
+        }
+        /* ── Back to top (mobile only) ── */
+        #back-top-btn {
+            display: none;
+            position: fixed; bottom: 80px; right: 14px;
+            width: 34px; height: 34px;
+            background: rgba(232,71,42,0.85);
+            color: white; border: none; border-radius: 50%;
+            font-size: 1rem; cursor: pointer; z-index: 500;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.25);
+            align-items: center; justify-content: center;
+            line-height: 1;
+        }
+        #back-top-btn.visible { display: flex; }
+
+        /* ── GitHub login ── */
+        #app-ver {
+            color: rgba(255,255,255,0.75); font-size: 0.7rem; font-weight: 400;
+            align-self: flex-end; margin: 0 0 4px 6px;
+        }
+        #add-btn {
+            margin-left: auto; width: 36px; height: 36px; border-radius: 50%;
+            background: rgba(255,255,255,0.25); color: white; border: 1.5px solid rgba(255,255,255,0.7);
+            font-size: 1.4rem; line-height: 1; cursor: pointer; display: flex;
+            align-items: center; justify-content: center; padding: 0;
+        }
+        #form-modal {
+            display: none; position: fixed; inset: 0; z-index: 9000;
+            background: rgba(0,0,0,0.45); align-items: center; justify-content: center; padding: 16px;
+        }
+        #form-modal.open, #route-modal.open { display: flex; }
+        #route-btn {
+            margin-left: auto; width: 36px; height: 36px; border-radius: 50%;
+            background: rgba(255,255,255,0.25); color: white; border: 1.5px solid rgba(255,255,255,0.7);
+            font-size: 1.1rem; line-height: 1; cursor: pointer; display: flex;
+            align-items: center; justify-content: center; padding: 0;
+        }
+        #route-btn + #add-btn { margin-left: 8px; }
+        #route-modal {
+            display: none; position: fixed; inset: 0; z-index: 9000;
+            background: rgba(0,0,0,0.45); align-items: center; justify-content: center; padding: 16px;
+        }
+        .rt-label { font-size: 0.85rem; font-weight: 600; color: #555; margin: 10px 0 5px; }
+        .rt-input {
+            width: 100%; padding: 10px 12px; border: 1px solid #ddd; border-radius: 8px;
+            font-size: 1rem; font-family: inherit;
+        }
+        .rt-seg { display: flex; gap: 6px; flex-wrap: wrap; }
+        .rt-seg button {
+            flex: 1; padding: 8px 0; border: 1.5px solid #e8472a; background: white; color: #e8472a;
+            border-radius: 16px; font-size: 0.85rem; cursor: pointer;
+        }
+        .rt-seg button.active { background: #e8472a; color: white; }
+        .rt-toggle { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 0.9rem; color: #444; }
+        .rt-toggle input { width: 18px; height: 18px; accent-color: #e8472a; }
+        .rt-go {
+            width: 100%; margin-top: 16px; padding: 12px; border: none; border-radius: 10px;
+            background: linear-gradient(135deg, #f07f3c, #e8472a); color: white;
+            font-size: 1rem; font-weight: 700; cursor: pointer;
+        }
+        .rt-go:disabled { opacity: 0.6; }
+        .rt-cancel {
+            width: 100%; margin-top: 8px; padding: 11px; border: none; border-radius: 10px;
+            background: #f0f0f0; color: #555; font-size: 0.95rem; cursor: pointer;
+        }
+        #rt-progress { font-size: 0.85rem; color: #e8472a; text-align: center; margin-top: 10px; min-height: 1.2em; }
+
+        /* Route results bar (above list) */
+        #route-bar {
+            display: none; background: #eef5ff; border: 1px solid #b9d3f5; border-radius: 10px;
+            padding: 8px 10px; margin-bottom: 8px; font-size: 0.82rem; color: #1a4f8b;
+        }
+        #route-bar.visible { display: block; }
+        #route-bar .rb-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+        #route-bar .rb-exit {
+            background: #1a73e8; color: white; border: none; border-radius: 12px;
+            padding: 3px 10px; font-size: 0.78rem; cursor: pointer; white-space: nowrap;
+        }
+        #route-bar .rb-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+        #route-bar .rb-chip {
+            border: 1.5px solid #1a73e8; background: white; color: #1a73e8; border-radius: 14px;
+            padding: 3px 10px; font-size: 0.78rem; cursor: pointer;
+        }
+        #route-bar .rb-chip.active { background: #1a73e8; color: white; }
+        .detour-badge {
+            display: inline-block; background: #e8f5e9; color: #2e7d32; border-radius: 10px;
+            padding: 2px 8px; font-size: 0.75rem; font-weight: 600; margin: 4px 6px 4px 0;
+        }
+        .detour-badge.mid { background: #fff8e1; color: #b26a00; }
+        .detour-badge.far { background: #fdecea; color: #c62828; }
+        .g-badge {
+            display: inline-block; background: #eef5ff; color: #1a73e8; border-radius: 10px;
+            padding: 2px 8px; font-size: 0.72rem; font-weight: 600; margin-right: 6px;
+        }
+        .g-save-btn {
+            background: #e8472a; color: white; border: none; border-radius: 12px;
+            padding: 3px 10px; font-size: 0.75rem; cursor: pointer; margin-top: 4px;
+        }
+        .custom-marker.g-marker .mname { background: #eef5ff; color: #1a4f8b; }
+        /* ── Settings → devices ── */
+        .dev-row {
+            display: flex; align-items: flex-start; gap: 8px;
+            background: #fafafa; border: 1px solid #eee; border-radius: 10px;
+            padding: 10px 12px; margin-bottom: 8px;
+        }
+        .dev-row.me { background: #fff3ef; border-color: #f3c2b5; }
+        .dev-left { flex: 1; min-width: 0; }
+        .dev-name { font-size: 0.9rem; font-weight: 600; color: #333; }
+        .dev-badge {
+            display: inline-block; background: #e8f5e9; color: #2e7d32;
+            border-radius: 10px; padding: 1px 8px; font-size: 0.68rem;
+            font-weight: 600; margin-left: 6px; vertical-align: 2px;
+        }
+        .dev-sub { font-size: 0.74rem; color: #999; margin-top: 3px; line-height: 1.5; }
+        .dev-out {
+            background: white; border: 1px solid #ddd; color: #666;
+            border-radius: 14px; padding: 5px 12px; font-size: 0.76rem;
+            cursor: pointer; white-space: nowrap; flex-shrink: 0;
+        }
+        .dev-out:active { background: #f0f0f0; }
+        .dev-all {
+            width: 100%; margin-top: 4px; padding: 9px;
+            background: white; border: 1px solid #e8472a; color: #e8472a;
+            border-radius: 10px; font-size: 0.85rem; cursor: pointer;
+        }
+        .dev-all:disabled { opacity: 0.6; }
+        .dev-note { font-size: 0.76rem; color: #aaa; margin: 2px 2px 8px; }
+        .dev-name-btn {
+            background: none; border: none; padding: 0; cursor: pointer;
+            font-size: 0.9rem; font-weight: 600; color: #333;
+            display: inline-flex; align-items: center; gap: 5px; text-align: left;
+        }
+        .dev-pen { font-size: 0.72rem; opacity: 0.55; }
+        .dev-row.ed { display: block; }
+        .dev-input {
+            width: 100%; padding: 8px 10px; border: 1px solid #ddd;
+            border-radius: 8px; font-size: 0.9rem; font-family: inherit;
+        }
+        .dev-btns { display: flex; gap: 8px; margin-top: 8px; }
+        .dev-btns button {
+            flex: 1; padding: 7px; border-radius: 8px; font-size: 0.8rem;
+            cursor: pointer; border: 1px solid #ddd; background: white; color: #666;
+        }
+        .dev-btns button.solid { background: #e8472a; border-color: #e8472a; color: white; }
+
+        /* Home pin */
+        .home-marker {
+            font-size: 17px; line-height: 1;
+            filter: drop-shadow(0 1px 3px rgba(0,0,0,0.4));
+            cursor: default;
+        }
+        /* Current location dot */
+        .me-dot {
+            width: 16px; height: 16px; border-radius: 50%;
+            background: #1a73e8; border: 2.5px solid white;
+            box-shadow: 0 0 0 1px rgba(0,0,0,0.25), 0 0 10px rgba(26,115,232,0.7);
+        }
+        /* Custom dropdown (菜式 / 标签) — native datalist doesn't work in iPhone home-screen app */
+        .dd-wrap { position: relative; margin-bottom: 14px; }
+        .tag-input-group .dd-wrap { flex: 1; margin-bottom: 0; }
+        .dd-wrap input { margin-bottom: 0 !important; padding-right: 40px !important; }
+        .dd-arrow {
+            position: absolute; top: 0; right: 0; width: 40px; height: 100%;
+            display: flex; align-items: center; justify-content: center; cursor: pointer;
+            background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>") no-repeat center;
+        }
+        .dd-menu {
+            display: none; position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 20;
+            background: white; border: 1px solid #ddd; border-radius: 8px;
+            box-shadow: 0 4px 14px rgba(0,0,0,0.15); max-height: 200px;
+            overflow-y: auto; -webkit-overflow-scrolling: touch;
+            overscroll-behavior: contain; touch-action: pan-y;
+        }
+        .dd-menu.open { display: block; }
+        .dd-item { padding: 10px 12px; font-size: 0.95rem; cursor: pointer; border-bottom: 1px solid #f3f3f3; }
+        .dd-item:last-child { border-bottom: none; }
+        .dd-item:active, .dd-item:hover { background: #fff3ef; }
+        .rt-ac { margin-bottom: 0; }
+        .rt-ac input { padding-right: 12px !important; }
+        .dd-item .ac-main { font-weight: 600; color: #333; }
+        .dd-item .ac-sub  { font-size: 0.8rem; color: #888; margin-top: 2px; }
+        .modal-box {
+            background: white; border-radius: 14px; padding: 18px;
+            width: 100%; max-width: 420px; max-height: 88vh; overflow-y: auto;
+            box-shadow: 0 8px 30px rgba(0,0,0,0.3);
+        }
+        .modal-head { display: flex; align-items: center; justify-content: space-between; }
+        .modal-head h2 { font-size: 1.1rem; color: #e8472a; }
+        .modal-close { background: none; border: none; font-size: 1.2rem; color: #999; cursor: pointer; padding: 4px 8px; }
+        /* ── Email login screen ── */
+        #login-screen {
+            position: fixed; inset: 0; z-index: 9999;
+            background: linear-gradient(135deg, #e8472a, #f07f3c);
+            display: flex; align-items: center; justify-content: center; padding: 20px;
+        }
+        body.authed #login-screen { display: none; }
+        .login-box {
+            background: white; border-radius: 14px; padding: 28px 24px;
+            width: 100%; max-width: 340px; box-shadow: 0 8px 30px rgba(0,0,0,0.25);
+        }
+        .login-box h2 { text-align: center; margin-bottom: 18px; font-size: 1.2rem; }
+        .login-box input {
+            width: 100%; padding: 11px 12px; margin-bottom: 10px;
+            border: 1px solid #ddd; border-radius: 8px; font-size: 16px;
+        }
+        .login-box button {
+            width: 100%; padding: 11px; border: none; border-radius: 8px;
+            background: #e8472a; color: white; font-size: 1rem; font-weight: 600; cursor: pointer;
+        }
+        .login-box button:disabled { opacity: 0.6; }
+        #login-msg { color: #c0392b; font-size: 0.85rem; min-height: 1.2em; margin-top: 10px; text-align: center; }
+        #forgot-link { display: block; text-align: center; margin-top: 8px; font-size: 0.82rem; color: #888; cursor: pointer; }
+
+        /* ── Single-restaurant list mode ── */
+        #single-bar {
+            display: none; align-items: center; justify-content: space-between;
+            background: #fff3ef; border: 1px solid #f3c2b5; border-radius: 8px;
+            padding: 6px 10px; margin-bottom: 8px; font-size: 0.82rem; color: #e8472a;
+        }
+        #single-bar.visible { display: flex; }
+        #single-bar button {
+            background: #e8472a; color: white; border: none; border-radius: 12px;
+            padding: 3px 10px; font-size: 0.78rem; cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+<header>
+    <span>🍜</span>
+    <h1>Irvine Food Map</h1>
+    <span id="app-ver">3.1</span>
+    <button id="route-btn" onclick="openRouteModal()" title="沿途找餐厅">🧭</button>
+    <button id="add-btn" onclick="openNewForm()" title="添加餐厅">＋</button>
+</header>
+<div id="ptr-indicator">↓ 下拉刷新</div>
+<!-- Route dialog -->
+<div id="route-modal" onclick="if(event.target===this)closeRouteModal()">
+    <div class="modal-box">
+        <div class="modal-head">
+            <h2>🧭 沿途找餐厅</h2>
+            <button class="modal-close" onclick="closeRouteModal()">✕</button>
+        </div>
+        <div class="rt-label">起点</div>
+        <div class="dd-wrap rt-ac">
+            <input class="rt-input" id="rt-from" placeholder="留空 = 当前位置" autocomplete="off">
+            <div class="dd-menu"></div>
+        </div>
+        <div class="rt-label">终点</div>
+        <div class="dd-wrap rt-ac">
+            <input class="rt-input" id="rt-to" placeholder="e.g. Vancouver, BC" autocomplete="off">
+            <div class="dd-menu"></div>
+        </div>
+        <div class="rt-label">途经 <span style="font-weight:400;color:#aaa;">（可选，填了就只走经过这里的路线）</span></div>
+        <div class="dd-wrap rt-ac">
+            <input class="rt-input" id="rt-via" placeholder="e.g. Bellevue, WA" autocomplete="off">
+            <div class="dd-menu"></div>
+        </div>
+        <div class="rt-label">最多绕路</div>
+        <div class="rt-seg" id="rt-limit">
+            <button data-min="5">5 分钟</button>
+            <button data-min="10" class="active">10 分钟</button>
+            <button data-min="15">15 分钟</button>
+            <button data-min="20">20 分钟</button>
+        </div>
+        <label class="rt-toggle">
+            <input type="checkbox" id="rt-google" onchange="document.getElementById('rt-kw-wrap').style.display=this.checked?'block':'none'">
+            同时搜索沿途 Google 上的餐厅
+        </label>
+        <div id="rt-kw-wrap" style="display:none;">
+            <div class="rt-label">搜索关键词</div>
+            <input class="rt-input" id="rt-kw" placeholder="默认：restaurant（可填 奶茶 / ramen / 火锅…）" autocomplete="off">
+        </div>
+        <button class="rt-go" id="rt-go" onclick="runRoute()">🧭 查找沿途餐厅</button>
+        <button class="rt-cancel" onclick="closeRouteModal()">取消</button>
+        <div id="rt-progress"></div>
+    </div>
+</div>
+
+<!-- Add / Edit restaurant dialog -->
+<div id="form-modal" onclick="if(event.target===this)clearForm()">
+    <div class="modal-box">
+        <div class="modal-head">
+            <h2 id="form-title">➕ 添加餐厅</h2>
+            <button class="modal-close" onclick="clearForm()">✕</button>
+        </div>
+        <div class="form-body" id="form-body">
+                <label for="add-name">餐厅名称</label>
+                <input type="text" id="add-name" placeholder="e.g. 火锅王">
+
+                <label for="add-address">地址</label>
+                <input type="text" id="add-address" placeholder="e.g. 6436 Irvine Blvd, Irvine, CA">
+
+                <label for="add-cuisine">菜式</label>
+                <div class="dd-wrap">
+                    <input type="text" id="add-cuisine" data-dd="cuisine-suggestions" placeholder="e.g. 川菜" autocomplete="off">
+                    <span class="dd-arrow"></span>
+                    <div class="dd-menu"></div>
+                </div>
+                <datalist id="cuisine-suggestions"></datalist>
+
+                <label>标签 <span style="color:#aaa;font-weight:400;">(可选)</span></label>
+                <div class="tag-input-group">
+                    <!-- ③ tag input with datalist -->
+                    <div class="dd-wrap">
+                        <input type="text" id="add-tag-input" data-dd="tag-suggestions" placeholder="e.g. 辣, 性价比高" autocomplete="off">
+                        <span class="dd-arrow"></span>
+                        <div class="dd-menu"></div>
+                    </div>
+                    <datalist id="tag-suggestions"></datalist>
+                    <button type="button" onclick="addTagToForm()">添加</button>
+                </div>
+                <div id="form-current-tags" class="current-tags"></div>
+
+                <label for="add-note">备注 <span style="color:#aaa;font-weight:400;">(可选)</span></label>
+                <textarea id="add-note" placeholder="e.g. 招牌红油火锅，人均 ¥80"></textarea>
+
+                <button class="submit-btn" id="submit-btn" onclick="submitForm()">
+                    📍 添加到地图
+                </button>
+                <button class="cancel-btn" id="cancel-btn" onclick="clearForm()">
+                    取消
+                </button>
+                <div id="add-status" class="status-msg"></div>
+                <div id="add-loader" class="loader"></div>
+            </div>
+    </div>
+</div>
+
+
+<div id="login-screen">
+    <div class="login-box">
+        <h2>🍜 Irvine Food Map</h2>
+        <input type="email" id="login-email" placeholder="邮箱" autocomplete="username">
+        <input type="password" id="login-pass" placeholder="密码" autocomplete="current-password"
+               onkeydown="if(event.key==='Enter')login()">
+        <button id="login-btn" onclick="login()">登录</button>
+        <div id="login-msg"></div>
+        <a id="forgot-link" onclick="forgotPassword()">忘记密码？</a>
+    </div>
+</div>
+
+<div class="main-content">
+    <div class="left-panel" id="left-panel">
+        <!-- ③ Drag handle -->
+        <div class="panel-handle" id="panel-handle" title="下滑收起"></div>
+        <!-- Filters -->
+        <div class="filter-section">
+            <h2>
+                🔍 筛选条件
+                <div style="display:flex;align-items:center;gap:8px;margin-left:auto;">
+                    <button id="tesla-btn" onclick="toggleTesla()" title="显示/隐藏特斯拉超充">
+                        ⚡
+                    </button>
+                    <div class="scope-toggle">
+                        <button class="scope-btn active" id="scope-local" onclick="setScope('local')">本地</button>
+                        <button class="scope-btn"        id="scope-all"   onclick="setScope('all')">全部</button>
+                    </div>
+                    <button class="clear-filters-btn" onclick="clearAllFilters()">✖ 清除</button>
+                </div>
+            </h2>
+
+            <div class="filter-group">
+                <h3>🏙️ 城市 <span style="color:#aaa;font-size:0.78rem;font-weight:400;">（可多选）</span></h3>
+                <div id="city-filters" class="chip-group">
+                    <div class="chip active" data-filter-type="city" data-filter-value="all" onclick="selectFilter(this)">全部</div>
+                </div>
+            </div>
+
+            <!-- 外地 (collapsed by default) -->
+            <div class="filter-group" id="away-group" style="display:none;">
+                <h3 id="away-head" onclick="toggleAway()" style="cursor:pointer;">✈️ 外地 <span style="color:#aaa;font-size:0.78rem;font-weight:400;">（可多选）</span> <span id="away-arrow" style="color:#aaa;font-size:0.8rem;">▸</span>
+                    <span id="away-sum" style="color:#aaa;font-size:0.78rem;font-weight:400;"></span></h3>
+                <div id="away-filters" class="chip-group" style="display:none;"></div>
+            </div>
+            <div class="filter-group">
+                <h3>🍽️ 菜系 <span style="color:#aaa;font-size:0.78rem;font-weight:400;">（可多选）</span></h3>
+                <div id="cuisine-filters" class="chip-group">
+                    <div class="chip active" data-filter-type="cuisine" data-filter-value="all" onclick="selectFilter(this)">全部</div>
+                </div>
+            </div>
+            <div class="filter-group">
+                <h3>🏷️ 标签 <span style="color:#aaa;font-size:0.78rem;font-weight:400;">（可多选）</span></h3>
+                <div id="tag-filters" class="chip-group">
+                    <div class="chip active" data-filter-type="tag" data-filter-value="all" onclick="selectFilter(this)">全部</div>
+                </div>
+            </div>
+
+            <!-- Settings -->
+            <div class="filter-group" id="settings-group">
+                <h3 id="settings-head" onclick="toggleSettings()" style="cursor:pointer;">⚙️ 设置
+                    <span id="settings-arrow" style="color:#aaa;font-size:0.8rem;">▸</span>
+                    <span id="settings-sum" style="color:#aaa;font-size:0.78rem;font-weight:400;"></span></h3>
+                <div id="settings-body" style="display:none;"></div>
+            </div>
+        </div>
+
+        <!-- Restaurant List -->
+        <div class="restaurant-list-section">
+            <h2 id="list-title">🗒️ 餐厅列表 (0)</h2>
+            <!-- ⑦ Name search -->
+            <div class="list-search">
+                <input type="text" id="name-search" placeholder="🔎 搜索名称 / 标签 / 备注…" oninput="applyFilters()">
+            </div>
+            <div id="route-bar"></div>
+            <div id="single-bar">
+                <span id="single-bar-text"></span>
+                <button onclick="exitSingle()">显示全部</button>
+            </div>
+            <div id="rest-list">
+                <div class="empty-message">还没有餐厅，快去添加吧！🍽️</div>
+            </div>
+        </div>
+
+    </div>
+
+    <div id="map-container">
+        <div id="map"></div>
+        <!-- Geolocation button -->
+        <button id="locate-btn" onclick="locateMe()" title="定位到我的位置">
+            <span id="locate-icon">📍</span>
+        </button>
+        <!-- Radius menu: 4 options, selected one turns green -->
+        <div id="radius-menu" style="display:none;">
+            <button class="radius-opt" id="opt-10" onclick="setRadius(10)">附近10英里</button>
+            <button class="radius-opt" id="opt-5"  onclick="setRadius(5)">附近5英里</button>
+            <button class="radius-opt" id="opt-3"  onclick="setRadius(3)">附近3英里</button>
+            <button class="radius-opt active-radius" id="opt-1" onclick="setRadius(1)">附近1英里</button>
+        </div>
+    </div>
+</div>
+
+    <button id="restore-btn" onclick="restorePanel()">︿</button>
+    <button id="back-top-btn" onclick="scrollPanelTop()" title="回到顶部">︿</button>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+<script>
+    const firebaseConfig = {
+        apiKey:            "AIzaSyBdVhjxHyh2z4tJG7HyjtlfUREiXM6TFZ8",
+        authDomain:        "irvine-food-map-4fe48.firebaseapp.com",
+        projectId:         "irvine-food-map-4fe48",
+        storageBucket:     "irvine-food-map-4fe48.firebasestorage.app",
+        messagingSenderId: "231866601328",
+        appId:             "1:231866601328:web:87a379e69f57c46f4589b5D",
+        measurementId:     "G-YHFBNSQ8E4"
+    };
+    firebase.initializeApp(firebaseConfig);
+    const db  = firebase.firestore();
+    const COL = 'restaurants';
+
+    // ── Email login: whole app requires login ──
+    const auth = firebase.auth();
+    let currentUser = null;
+    let unsubData = null;
+
+    auth.onAuthStateChanged(user => {
+        currentUser = user;
+        document.body.classList.toggle('authed', !!user);
+        if (user) {
+            if (typeof map !== 'undefined' && map) { startData(); showHome(); }
+            registerDevice();
+        } else {
+            if (unsubData) { unsubData(); unsubData = null; }
+            stopDevices();
+        }
+    });
+
+    function login() {
+        const email = document.getElementById('login-email').value.trim();
+        const pass  = document.getElementById('login-pass').value;
+        const msg   = document.getElementById('login-msg');
+        const btn   = document.getElementById('login-btn');
+        if (!email || !pass) { msg.textContent = '请输入邮箱和密码'; return; }
+        btn.disabled = true; msg.textContent = '';
+        auth.signInWithEmailAndPassword(email, pass)
+            .catch(e => {
+                msg.textContent = (e.code === 'auth/invalid-credential' || e.code === 'auth/wrong-password' || e.code === 'auth/user-not-found')
+                    ? '邮箱或密码错误' : '登录失败：' + e.code;
+            })
+            .finally(() => { btn.disabled = false; });
+    }
+    function forgotPassword() {
+        const email = document.getElementById('login-email').value.trim();
+        const msg   = document.getElementById('login-msg');
+        if (!email) { msg.textContent = '请先填写邮箱'; return; }
+        auth.sendPasswordResetEmail(email)
+            .then(() => { msg.style.color = '#2e7d32'; msg.textContent = '重置邮件已发送'; })
+            .catch(e => { msg.style.color = ''; msg.textContent = '发送失败：' + e.code; });
+    }
+    function logout() {
+        if (confirm('确定退出登录？')) auth.signOut().then(() => location.reload());
+    }
+</script>
+
+<!-- ② Need marker library for AdvancedMarkerElement -->
+<script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyBtOo-OFBLyLJOQoWXgxI_RPDansMHVs9w&libraries=places,marker&callback=initMap&v=beta" async defer></script>
+
+<script>
+    // ── State ──
+    let map, infoWindow, geocoder;
+    let markers = [];
+    let restaurants = [];
+    let geocodingTimeout = null;
+    let isEditing = false, editingId = null;
+    let formTags = new Set();
+
+    const activeCityFilters    = new Set();
+    const activeCuisineFilters = new Set();
+    const activeTagFilters     = new Set();
+    const allCuisines = new Set();
+    const allCities   = new Set();
+    const allTags     = new Set();
+
+    // Region groups (city names must match what Google geocoding returns)
+    const REGIONS = [
+        {
+            id: 'irvine-area', label: '尔湾区',
+            cities: ['Irvine','Santa Ana','Lake Forest','Tustin','Laguna Hills','Costa Mesa']
+        },
+        {
+            id: 'rowland-area', label: '罗兰岗区',
+            cities: ['Rowland Heights','City of Industry','Hacienda Heights','South San Jose Hills','West Covina','Walnut']
+        },
+        {
+            id: 'sgv-area', label: '圣盖博区',
+            cities: ['San Gabriel','Alhambra','Monterey Park','Rosemead','El Monte']
+        },
+    ];
+    // Which region chip is active (null = none)
+    let activeRegion = null;
+
+    // 外地 regions: restaurants auto-assigned by distance from center (not by city name)
+    const AWAY_REGIONS = [
+        { id: 'sea', label: '西雅图区',   lat: 47.61, lng: -122.33, km: 60 },
+        { id: 'van', label: '温哥华区',   lat: 49.25, lng: -123.10, km: 50 },
+        { id: 'lv',  label: '拉斯维加斯', lat: 36.17, lng: -115.14, km: 40 },
+    ];
+    const activeAway = new Set();   // 外地 regions (multi-select)
+    let awayOpen = false;
+    function awayRegionOf(r) {
+        if (!r.lat || !r.lng || isLocalRestaurant(r)) return null;
+        const g = AWAY_REGIONS.find(a => haversineKm(a.lat, a.lng, r.lat, r.lng) <= a.km);
+        return g ? g.id : null;
+    }
+    function toggleAway() {
+        awayOpen = !awayOpen;
+        document.getElementById('away-filters').style.display = awayOpen ? 'flex' : 'none';
+        document.getElementById('away-arrow').textContent = awayOpen ? '▾' : '▸';
+    }
+    function setScopeQuiet(local) {
+        localScope = local;
+        document.getElementById('scope-local').classList.toggle('active', localScope);
+        document.getElementById('scope-all').classList.toggle('active', !localScope);
+    }
+
+    // City chip order: most recently clicked first (reorders immediately)
+    let citiesJumpTop = false;
+    function rememberCities(list) {
+        let rc = JSON.parse(localStorage.getItem('recentCities') || '[]');
+        rc = [...list, ...rc.filter(c => !list.includes(c))].slice(0, 60);
+        localStorage.setItem('recentCities', JSON.stringify(rc));
+    }
+    function sortCities(cities) {
+        const cityOrder = JSON.parse(localStorage.getItem('recentCities') || '[]');
+        return cities.sort((a, b) => {
+            const ia = cityOrder.indexOf(a), ib = cityOrder.indexOf(b);
+            if (ia !== -1 && ib !== -1) return ia - ib;
+            if (ia !== -1) return -1;
+            if (ib !== -1) return 1;
+            return a.localeCompare(b);
+        });
+    }
+
+    // Single-restaurant list mode (set by clicking name in popup)
+    let singleId = null;
+
+    // Local / All scope (default: local)
+    let localScope = true;
+    // Bounding box for LA County + Orange County
+    const LOCAL_BOUNDS = { latMin: 33.38, latMax: 34.82, lngMin: -118.95, lngMax: -117.40 };
+    function isLocalRestaurant(r) {
+        return r.lat >= LOCAL_BOUNDS.latMin && r.lat <= LOCAL_BOUNDS.latMax &&
+               r.lng >= LOCAL_BOUNDS.lngMin && r.lng <= LOCAL_BOUNDS.lngMax;
+    }
+    function setScope(scope) {
+        localScope = (scope === 'local');
+        if (localScope && activeAway.size) { activeAway.clear(); updateFilterChips(); }
+        document.getElementById('scope-local').classList.toggle('active', localScope);
+        document.getElementById('scope-all').classList.toggle('active', !localScope);
+        applyFilters();
+    }
+
+    // Geolocation mode
+    let routeState = null;   // route mode: { routes, sel, limit, cands, useGoogle, kw }
+    let routeLines = [], gMarkers = [];
+    let locationMode = false;     // true while filtering by proximity
+    let userLat = null, userLng = null;
+    let meMarker = null, meCircle = null;
+
+    // ── Tesla Supercharger ──
+    let teslaActive  = false;
+    let teslaMarkers = [];
+
+    const TSC_CACHE_KEY = 'tsc_cache_v4';
+
+    function loadTscCache() {
+        try { return JSON.parse(localStorage.getItem(TSC_CACHE_KEY) || '{}'); }
+        catch { return {}; }
+    }
+    function saveTscCache(c) {
+        try { localStorage.setItem(TSC_CACHE_KEY, JSON.stringify(c)); } catch {}
+    }
+
+    // Show a temporary message on the map (always visible, not in hidden form)
+    function showMapMsg(msg, isError) {
+        let el = document.getElementById('map-msg');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'map-msg';
+            el.style.cssText = `
+                position:absolute; bottom:80px; left:50%; transform:translateX(-50%);
+                background:${isError ? 'rgba(200,50,20,0.9)' : 'rgba(50,120,50,0.9)'};
+                color:white; padding:7px 18px; border-radius:20px;
+                font-size:0.85rem; font-weight:600; z-index:200;
+                white-space:nowrap; pointer-events:none;
+                box-shadow:0 2px 8px rgba(0,0,0,0.3);`;
+            document.getElementById('map-container').appendChild(el);
+        }
+        el.style.background = isError ? 'rgba(200,50,20,0.9)' : 'rgba(50,120,50,0.9)';
+        el.textContent = msg;
+        el.style.display = 'block';
+        clearTimeout(el._timer);
+        el._timer = setTimeout(() => { el.style.display = 'none'; }, 3000);
+    }
+
+    // Search Tesla Superchargers in current map viewport center
+    async function searchTscInViewport() {
+        const center = map.getCenter();
+        const lat = center.lat(), lng = center.lng();
+        const cacheKey = `${lat.toFixed(2)},${lng.toFixed(2)}`;
+        const cache = loadTscCache();
+
+        if (cache[cacheKey] !== undefined) return cache[cacheKey];
+
+        // Own fetch (not the Maps JS SDK) so the full page URL is sent as Referer
+        // and matches the API key's website restriction
+        const res = await gpost('https://places.googleapis.com/v1/places:searchText', {
+            textQuery: 'Tesla Supercharger',
+            locationBias: { circle: { center: { latitude: lat, longitude: lng }, radius: 40000 } }, // 25 miles
+            maxResultCount: 20
+        }, 'places.displayName,places.location,places.formattedAddress');
+
+        const data = [];
+        (res.places || []).forEach(p => {
+            const name = p.displayName ? p.displayName.text : '';
+            if (!name.toLowerCase().includes('destination')) {
+                data.push({
+                    lat:      p.location.latitude,
+                    lng:      p.location.longitude,
+                    name:     name || 'Tesla Supercharger',
+                    vicinity: p.formattedAddress || ''
+                });
+            }
+        });
+
+        cache[cacheKey] = data;
+        saveTscCache(cache);
+        return data;
+    }
+
+    function renderTeslaMarkers(stations) {
+        teslaMarkers.forEach(m => { try { m.map = null; } catch {} });
+        teslaMarkers = [];
+        stations.forEach(s => {
+            const el = document.createElement('div');
+            el.style.cssText = 'font-size:20px;cursor:pointer;filter:drop-shadow(0 1px 3px rgba(0,0,0,0.4))';
+            el.textContent = '⚡';
+            let marker;
+            try {
+                marker = new google.maps.marker.AdvancedMarkerElement({
+                    position: { lat: s.lat, lng: s.lng }, map,
+                    content: el, title: s.name, zIndex: 5
+                });
+            } catch {
+                marker = new google.maps.Marker({
+                    position: { lat: s.lat, lng: s.lng }, map, title: s.name
+                });
+            }
+            const mapsUrl = `https://maps.google.com/?q=${encodeURIComponent(s.name + ' ' + s.vicinity)}`;
+            marker.addListener('click', () => {
+                infoWindow.setContent(`
+                    <div class="info-window-content">
+                        <h4 style="color:#f0ad00;">⚡ ${escHtml(s.name)}</h4>
+                        <p>📍 <a class="iw-nav" href="${mapsUrl}" target="_blank" rel="noopener">${escHtml(s.vicinity)}</a></p>
+                    </div>`);
+                infoWindow.open(map, marker);
+            });
+            teslaMarkers.push(marker);
+        });
+    }
+
+    async function toggleTesla() {
+        const btn = document.getElementById('tesla-btn');
+        teslaActive = !teslaActive;
+        btn.classList.toggle('active', teslaActive);
+
+        if (!teslaActive) {
+            teslaMarkers.forEach(m => { try { m.map = null; } catch {} });
+            teslaMarkers = [];
+            return;
+        }
+
+        btn.textContent = '⏳';
+        try {
+            const stations = await searchTscInViewport();
+            if (!stations.length) {
+                showMapMsg('附近未找到特斯拉超充站', true);
+            } else {
+                showMapMsg(`找到 ${stations.length} 个超充站 ⚡`, false);
+            }
+            renderTeslaMarkers(stations);
+        } catch(e) {
+            console.error('Tesla error:', e);
+            showMapMsg('搜索失败：' + (e.message || '请重试'), true);
+            teslaActive = false;
+            btn.classList.remove('active');
+        }
+        btn.textContent = '⚡';
+    }
+
+    async function refreshTscIfNeeded() {
+        if (!teslaActive) return;
+        try {
+            const stations = await searchTscInViewport();
+            renderTeslaMarkers(stations);
+        } catch(e) { console.warn('Tesla refresh error:', e); }
+    }
+
+    // ③ Recent tags (last 5 used), persisted in localStorage
+    let recentTags = JSON.parse(localStorage.getItem('recentTags') || '[]');
+
+    // ② Cuisine → flag emoji
+    const CUISINE_FLAG = {
+        '中餐':'🇨🇳','川菜':'🇨🇳','粤菜':'🇨🇳','火锅':'🇨🇳','湘菜':'🇨🇳','东北菜':'🇨🇳','上海菜':'🇨🇳',
+        '日料':'🇯🇵','寿司':'🇯🇵','拉面':'🇯🇵','日本':'🇯🇵',
+        '韩餐':'🇰🇷','韩国':'🇰🇷','部队锅':'🇰🇷','烧烤':'🇰🇷',
+        '越南菜':'🇻🇳','越南':'🇻🇳','泰餐':'🇹🇭','泰国':'🇹🇭',
+        '美式':'🇺🇸','汉堡':'🇺🇸','美国':'🇺🇸','美餐':'🇺🇸',
+        '奶茶':'🧋','珍珠奶茶':'🧋',
+        '咖啡':'☕','cafe':'☕',
+        '甜点':'🍰','甜品':'🍰',
+    };
+    const CUISINE_MAP = {
+        '中餐':'c-chinese','川菜':'c-chinese','粤菜':'c-chinese','火锅':'c-chinese','湘菜':'c-chinese','东北菜':'c-chinese',
+        '日料':'c-japanese','寿司':'c-japanese','拉面':'c-japanese',
+        '韩餐':'c-korean','烧烤':'c-korean','部队锅':'c-korean',
+        '越南菜':'c-vietnamese',
+        '泰餐':'c-other','美式':'c-other','墨西哥':'c-other','意式':'c-other',
+    };
+    function cuisineFlag(c) {
+        if (!c) return '🍽️';
+        const cl = c.toLowerCase();
+        for (const k of Object.keys(CUISINE_FLAG)) if (c.includes(k) || cl.includes(k.toLowerCase())) return CUISINE_FLAG[k];
+        return '🍽️';
+    }
+    function cuisineClass(c) {
+        if (!c) return 'c-other';
+        for (const k of Object.keys(CUISINE_MAP)) if (c.includes(k)) return CUISINE_MAP[k];
+        return 'c-other';
+    }
+
+    // ── Util ──
+    function escHtml(str) {
+        if (str == null) return '';
+        const d = document.createElement('div');
+        d.appendChild(document.createTextNode(String(str)));
+        return d.innerHTML;
+    }
+    function showStatus(msg, type) {
+        const el = document.getElementById('add-status');
+        el.textContent = msg; el.className = 'status-msg ' + type;
+        setTimeout(() => { el.className = 'status-msg'; }, 3500);
+    }
+
+    // ⑥ Toggle form collapse
+    function openForm() { document.getElementById('form-modal').classList.add('open'); }
+    function openNewForm() { clearForm(); openForm(); setTimeout(() => document.getElementById('add-name').focus(), 50); }
+
+    // ── Init Map ──
+    function initMap() {
+        map = new google.maps.Map(document.getElementById('map'), {
+            center: { lat: 33.65, lng: -117.83 }, zoom: 11,
+            mapId: 'DEMO_MAP_ID',
+            mapTypeControl: false
+        });
+        infoWindow = new google.maps.InfoWindow({ maxWidth: 240 });
+        geocoder   = new google.maps.Geocoder();
+        map.addListener('click', () => infoWindow.close());
+        hookZoomSpread();
+
+        if (currentUser) { startData(); showHome(); }
+    }
+
+    // ── Settings → devices ──────────────────────────────────────────────
+    // Every phone / browser signed in to this map gets a row here: what it is,
+    // when it was last active, when it first signed in, and a Sign Out button.
+    // Signing a device out flags its record; that device sees the flag and signs
+    // itself out (right away if it is open, otherwise next time it opens).
+    const DEV_COL = 'devices';
+    let deviceId = null, unsubMe = null, unsubDevs = null, devList = [], devBusy = false;
+    let devEdit = null, devDraft = '';
+    let settingsOpen = false;
+
+    function myDeviceId() {
+        if (deviceId) return deviceId;
+        try { deviceId = localStorage.getItem('deviceId'); } catch (e) {}
+        if (!deviceId) {
+            deviceId = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2));
+            try { localStorage.setItem('deviceId', deviceId); } catch (e) {}
+        }
+        return deviceId;
+    }
+
+    const SAMSUNG = { S928: 'Galaxy S24 Ultra', S926: 'Galaxy S24+', S921: 'Galaxy S24',
+        S938: 'Galaxy S25 Ultra', S936: 'Galaxy S25+', S931: 'Galaxy S25',
+        F946: 'Galaxy Z Fold5', F956: 'Galaxy Z Fold6', F966: 'Galaxy Z Fold7',
+        F731: 'Galaxy Z Flip5', F741: 'Galaxy Z Flip6', F766: 'Galaxy Z Flip7' };
+
+    async function deviceLabel() {
+        const ua = navigator.userAgent;
+        const ipadish = /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+        const standalone = navigator.standalone === true ||
+            !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+        let dev = ipadish ? 'iPad'
+            : /iPhone/.test(ua) ? 'iPhone'
+            : /Android/.test(ua) ? 'Android'
+            : /Macintosh/.test(ua) ? 'Mac'
+            : /Windows/.test(ua) ? 'Windows' : 'Computer';
+        if (dev === 'Android') {
+            try {
+                if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+                    const v = await navigator.userAgentData.getHighEntropyValues(['model']);
+                    const m = (v && v.model || '').trim();
+                    const k = (m.match(/^SM-([A-Z]\d{3})/) || [])[1];
+                    if (m) dev = k && SAMSUNG[k] ? SAMSUNG[k] : (k ? 'Samsung ' + m : m);
+                }
+            } catch (e) {}
+        }
+        const br = standalone ? 'Home Screen App'
+            : /EdgiOS|Edg\//.test(ua) ? 'Edge'
+            : /FxiOS|Firefox\//.test(ua) ? 'Firefox'
+            : /CriOS|Chrome\//.test(ua) ? 'Chrome'
+            : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+        return { auto: dev + ' · ' + br, sys: (navigator.platform || '') + ' · ' + ua.slice(0, 160) };
+    }
+
+    async function registerDevice() {
+        if (!currentUser) return;
+        const id = myDeviceId(), ref = db.collection(DEV_COL).doc(id);
+        const info = await deviceLabel();
+        try {
+            const snap = await ref.get();
+            const now = firebase.firestore.FieldValue.serverTimestamp();
+            if (!snap.exists || snap.data().revoked) {
+                await ref.set({ uid: currentUser.uid, auto: info.auto, sys: info.sys,
+                                first: now, last: now, revoked: false });
+            } else {
+                await ref.update({ uid: currentUser.uid, auto: info.auto, sys: info.sys, last: now });
+            }
+        } catch (e) { console.error('device register', e); return; }
+
+        // this device's own record: a Sign Out from anywhere lands here
+        if (unsubMe) unsubMe();
+        unsubMe = ref.onSnapshot(d => {
+            if (d.exists && d.data().revoked) {
+                ref.delete().catch(() => {});
+                if (unsubMe) { unsubMe(); unsubMe = null; }
+                auth.signOut().then(() => location.reload());
+            }
+        }, err => console.error('device watch', err));
+
+        watchDevices();
+    }
+
+    function watchDevices() {
+        if (unsubDevs) return;
+        unsubDevs = db.collection(DEV_COL).onSnapshot(snap => {
+            devList = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+                .filter(d => !d.revoked)
+                .sort((a, b) => (b.last && b.last.seconds || 0) - (a.last && a.last.seconds || 0));
+            if (!devEdit) renderSettings();
+        }, err => console.error('devices', err));
+    }
+
+    function stopDevices() {
+        if (unsubMe)   { unsubMe();   unsubMe = null; }
+        if (unsubDevs) { unsubDevs(); unsubDevs = null; }
+        devList = [];
+    }
+
+    function toggleSettings() {
+        settingsOpen = !settingsOpen;
+        document.getElementById('settings-body').style.display = settingsOpen ? 'block' : 'none';
+        document.getElementById('settings-arrow').textContent = settingsOpen ? '▾' : '▸';
+    }
+
+    function devAgo(ts) {
+        if (!ts || !ts.seconds) return '刚刚';
+        const d = Math.max(0, Date.now() / 1000 - ts.seconds);
+        const m = Math.floor(d / 60), h = Math.floor(d / 3600), days = Math.floor(d / 86400);
+        return d < 120 ? '刚刚' : m < 60 ? m + ' 分钟前' : h < 24 ? h + ' 小时前'
+            : days === 1 ? '昨天' : days + ' 天前';
+    }
+    function devDay(ts) {
+        if (!ts || !ts.seconds) return '';
+        const d = new Date(ts.seconds * 1000);
+        const md = String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+        return d.getFullYear() === new Date().getFullYear() ? md : d.getFullYear() + '-' + md;
+    }
+
+    function renderSettings() {
+        const body = document.getElementById('settings-body');
+        const sum  = document.getElementById('settings-sum');
+        if (!body) return;
+        sum.textContent = devList.length ? `（${devList.length} 台设备）` : '';
+        if (!devList.length) { body.innerHTML = '<div class="dev-note">正在读取设备…</div>'; return; }
+        const me = myDeviceId();
+        body.innerHTML = '<div class="dev-note">已登录这个地图的设备 · 点名字可以改昵称</div>' +
+            devList.map(d => {
+                const mine = d.id === me;
+                const auto = d.auto || '未知设备';
+                const when = `最后活动 ${devAgo(d.last)} · 首次登录 ${devDay(d.first)}`;
+                if (devEdit === d.id) {
+                    return `<div class="dev-row ed${mine ? ' me' : ''}">
+                        <input class="dev-input" id="dev-name-input" type="text" maxlength="40" autocomplete="off"
+                               placeholder="${escHtml(auto)}" value="${escHtml(devDraft)}"
+                               oninput="devDraft = this.value"
+                               onkeydown="if(event.key==='Enter')saveDeviceName('${d.id}')">
+                        <div class="dev-sub">${escHtml(auto)} · ${when}</div>
+                        <div class="dev-btns">
+                            <button onclick="cancelDeviceName()">取消</button>
+                            <button class="solid" onclick="saveDeviceName('${d.id}')">保存</button>
+                        </div>
+                    </div>`;
+                }
+                return `<div class="dev-row${mine ? ' me' : ''}">
+                    <div class="dev-left">
+                        <button class="dev-name-btn" onclick="editDeviceName('${d.id}')">${escHtml(d.name || auto)}<span class="dev-pen">✏️</span></button>${mine ? '<span class="dev-badge">本机</span>' : ''}
+                        <div class="dev-sub">${d.name ? escHtml(auto) + ' · ' : ''}${when}</div>
+                    </div>
+                    ${mine ? '' : `<button class="dev-out" onclick="signOutDevice('${d.id}')">退出</button>`}
+                </div>`;
+            }).join('') +
+            `<button class="dev-all" id="dev-all-btn" onclick="signOutAllDevices()"${devBusy ? ' disabled' : ''}>` +
+            (devBusy ? '正在退出…' : `退出全部 ${devList.length} 台设备`) + '</button>';
+    }
+
+    function editDeviceName(id) {
+        const d = devList.find(x => x.id === id);
+        devEdit = id; devDraft = (d && d.name) || '';
+        renderSettings();
+        const el = document.getElementById('dev-name-input');
+        if (el) { el.focus(); el.select(); }
+    }
+    function cancelDeviceName() { devEdit = null; devDraft = ''; renderSettings(); }
+    function saveDeviceName(id) {
+        const name = devDraft.trim();
+        devEdit = null; devDraft = '';
+        db.collection(DEV_COL).doc(id).update({ name: name })
+            .catch(e => alert('保存失败：' + (e.code || e.message)));
+        renderSettings();
+    }
+
+    function signOutDevice(id) {
+        const d = devList.find(x => x.id === id);
+        if (!confirm(`让「${(d && (d.name || d.auto)) || '这台设备'}」退出登录？它下次打开需要重新登录。`)) return;
+        db.collection(DEV_COL).doc(id).update({ revoked: true })
+            .catch(e => alert('操作失败：' + (e.code || e.message)));
+    }
+
+    async function signOutAllDevices() {
+        if (!confirm(`退出全部 ${devList.length} 台设备？包括这台，所有设备都要重新登录。`)) return;
+        devBusy = true; renderSettings();
+        try {
+            const batch = db.batch();
+            devList.forEach(d => batch.update(db.collection(DEV_COL).doc(d.id), { revoked: true }));
+            await batch.commit();
+        } catch (e) {
+            devBusy = false; renderSettings();
+            alert('操作失败：' + (e.code || e.message));
+        }
+    }
+
+    // ── Home pin (always on the map, not affected by filters) ──
+    // The address itself is NOT in this file — it lives in Firestore (meta/home),
+    // so it is never served to anyone who is not signed in.
+    let homeMarker = null;
+
+    function placeHome(pos) {
+        if (homeMarker) { homeMarker.map = map; return; }
+        const el = document.createElement('div');
+        el.className = 'home-marker';
+        el.textContent = '🏠';
+        try {
+            homeMarker = new google.maps.marker.AdvancedMarkerElement({
+                position: pos, map, content: el, title: '家', zIndex: 5
+            });
+        } catch (e) {
+            homeMarker = new google.maps.Marker({ position: pos, map, title: '家', zIndex: 5 });
+        }
+    }
+
+    function showHome() {
+        if (!currentUser) return;
+        // coordinates remembered on this device after the first lookup
+        let saved = null;
+        try { saved = JSON.parse(localStorage.getItem('homePos') || 'null'); } catch (e) {}
+        if (saved && saved.lat && saved.lng) { placeHome(saved); return; }
+        db.collection('meta').doc('home').get().then(doc => {
+            if (!doc.exists) return;                       // no home set: no pin, no error
+            const d = doc.data();
+            if (d.lat && d.lng) { cacheHome({ lat: d.lat, lng: d.lng }); return; }
+            if (!d.address) return;
+            geocoder.geocode({ address: d.address }, (results, status) => {
+                if (status !== 'OK' || !results[0]) { console.error('home geocode', status); return; }
+                const l = results[0].geometry.location;
+                cacheHome({ lat: l.lat(), lng: l.lng() });
+            });
+        }).catch(e => console.error('home', e));
+    }
+    function cacheHome(pos) {
+        try { localStorage.setItem('homePos', JSON.stringify(pos)); } catch (e) {}
+        placeHome(pos);
+    }
+
+    function startData() {
+        if (unsubData) return;
+        unsubData = db.collection(COL).onSnapshot(snapshot => {
+            restaurants = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+            syncFilterData();
+            updateFilterChips();
+            applyFilters(true);
+        }, err => {
+            showStatus('⚠️ 无法连接数据库，请检查 Firebase 配置。', 'error');
+            console.error(err);
+        });
+    }
+
+    // ── Form Tags ──
+    function addTagToForm() {
+        const input = document.getElementById('add-tag-input');
+        const val = input.value.trim().replace(/^#/, '');
+        if (!val) return;
+        formTags.add(val);
+        input.value = '';
+        // ③ Update recent tags
+        recentTags = [val, ...recentTags.filter(t => t !== val)].slice(0, 5);
+        localStorage.setItem('recentTags', JSON.stringify(recentTags));
+        updateTagDatalist();
+        renderFormTags();
+    }
+    document.addEventListener('DOMContentLoaded', () => {
+        document.getElementById('add-tag-input').addEventListener('keydown', e => {
+            if (e.key === 'Enter') { e.preventDefault(); addTagToForm(); }
+        });
+        updateTagDatalist();
+    });
+    // ③ Populate tag datalist: all tags from Firebase (allTags), recent ones first
+    function updateTagDatalist() {
+        const dl = document.getElementById('tag-suggestions');
+        if (!dl) return;
+        dl.innerHTML = '';
+        // Recent first, then the rest from allTags not already in recent
+        const recent = recentTags.filter(t => t);
+        const others = Array.from(allTags).sort().filter(t => !recent.includes(t));
+        [...recent, ...others].forEach(t => {
+            const o = document.createElement('option'); o.value = t; dl.appendChild(o);
+        });
+    }
+    function renderFormTags() {
+        const c = document.getElementById('form-current-tags');
+        c.innerHTML = '';
+        formTags.forEach(tag => {
+            const el = document.createElement('span');
+            el.className = 'tag-chip';
+            el.innerHTML = `${escHtml(tag)} <button class="remove-tag" onclick="removeFormTag('${escHtml(tag)}')">×</button>`;
+            c.appendChild(el);
+        });
+    }
+    function removeFormTag(tag) { formTags.delete(tag); renderFormTags(); }
+
+    // ── Submit ──
+    function submitForm() {
+        const name    = document.getElementById('add-name').value.trim();
+        const address = document.getElementById('add-address').value.trim();
+        const cuisine = document.getElementById('add-cuisine').value.trim();
+        const note    = document.getElementById('add-note').value.trim();
+        const tags    = Array.from(formTags);
+
+        if (!name || !address || !cuisine) {
+            showStatus('请填写餐厅名称、地址和类型！', 'error'); return;
+        }
+        if (saving) return;   // prevent double-tap creating duplicates
+        if (!isEditing) {
+            const dup = restaurants.find(r => (r.name || '').trim().toLowerCase() === name.toLowerCase());
+            if (dup && !confirm(`「${dup.name}」已经存在（${dup.address}），还要再添加一次吗？`)) return;
+        }
+        setSaving(true);
+        const loader = document.getElementById('add-loader');
+        loader.classList.add('visible');
+
+        if (geocodingTimeout) clearTimeout(geocodingTimeout);
+        geocodingTimeout = setTimeout(() => {
+            geocoder.geocode({ address }, (results, status) => {
+                loader.classList.remove('visible');
+                if (status === 'OK' && results[0]) {
+                    const loc = results[0].geometry.location;
+                    const cityComp = results[0].address_components.find(c =>
+                        c.types.includes('locality') || c.types.includes('administrative_area_level_1'));
+                    const city = cityComp ? cityComp.long_name : '未知城市';
+                    const data = { name, address, cuisine, city, tags, note, lat: loc.lat(), lng: loc.lng() };
+
+                    // Track recently used cuisines (keep last 5)
+                    let rc = JSON.parse(localStorage.getItem('recentCuisines') || '[]');
+                    rc = [cuisine, ...rc.filter(c => c !== cuisine)].slice(0, 5);
+                    localStorage.setItem('recentCuisines', JSON.stringify(rc));
+
+                    const action = isEditing
+                        ? db.collection(COL).doc(editingId).set(data)
+                        : db.collection(COL).add(data);
+                    action
+                        .then(() => {
+                            setSaving(false);
+                            showMapMsg(isEditing ? '✅ 更新成功！' : '✅ 添加成功！', false);
+                            clearForm();
+                            refreshTscIfNeeded();
+                        })
+                        .catch(e => { setSaving(false); showStatus(e.code === 'permission-denied' ? '没有权限，请先登录。' : '保存失败，请重试。', 'error'); });
+                } else {
+                    setSaving(false);
+                    showStatus('地址解析失败，请检查地址格式。', 'error');
+                }
+            });
+        }, 400);
+    }
+
+    let saving = false;
+    function setSaving(on) {
+        saving = on;
+        const btn = document.getElementById('submit-btn');
+        btn.disabled = on;
+        btn.style.opacity = on ? '0.6' : '';
+    }
+
+    function clearForm() {
+        ['add-name','add-address','add-cuisine','add-note'].forEach(id => document.getElementById(id).value = '');
+        formTags.clear(); renderFormTags();
+        isEditing = false; editingId = null;
+        document.getElementById('form-title').textContent = '➕ 添加餐厅';
+        const btn = document.getElementById('submit-btn');
+        btn.textContent = '📍 添加到地图'; btn.classList.remove('editing');
+        document.getElementById('add-status').className = 'status-msg';
+        document.getElementById('form-modal').classList.remove('open');
+    }
+
+    // ── Delete / Edit ──
+    function deleteRestaurant(id) {
+        if (!confirm('确定要删除这个餐厅吗？')) return;
+        db.collection(COL).doc(id).delete().catch(e => alert(e.code === 'permission-denied' ? '没有权限删除' : '删除失败'));
+        if (isEditing && editingId === id) clearForm();
+    }
+    function editRestaurant(id) {
+        const r = restaurants.find(r => r.id === id); if (!r) return;
+        openForm();
+
+        document.getElementById('add-name').value    = r.name;
+        document.getElementById('add-address').value = r.address;
+        document.getElementById('add-cuisine').value = r.cuisine;
+        document.getElementById('add-note').value    = r.note || '';
+        formTags = new Set(r.tags || []); renderFormTags();
+        isEditing = true; editingId = id;
+        document.getElementById('form-title').textContent = '✏️ 编辑餐厅';
+        const btn = document.getElementById('submit-btn');
+        btn.textContent = '💾 保存更改'; btn.classList.add('editing');
+    }
+
+    // ── Filters ──
+    function syncFilterData() {
+        allCuisines.clear(); allCities.clear(); allTags.clear();
+        restaurants.forEach(r => {
+            if (r.cuisine) allCuisines.add(r.cuisine);
+            if (r.city && !awayRegionOf(r)) allCities.add(r.city);   // 外地区域的城市不进城市框
+            if (r.tags)    r.tags.forEach(t => allTags.add(t));
+        });
+    }
+    function chip(type, value, label, active) {
+        return `<div class="chip${active?' active':''}" data-filter-type="${type}" data-filter-value="${escHtml(value)}" onclick="selectFilter(this)">${escHtml(label)}</div>`;
+    }
+    function regionChip(regionId, label, active) {
+        return `<div class="chip region-chip${active?' active':''}" data-filter-type="region" data-filter-value="${escHtml(regionId)}" onclick="selectFilter(this)">${escHtml(label)}</div>`;
+    }
+    function updateFilterChips() {
+        const cityEl = document.getElementById('city-filters');
+        // 全部
+        let html = chip('city','all','全部', activeCityFilters.size===0 && !activeRegion && !activeAway.size);
+        // Region chips (after 全部, before individual cities)
+        REGIONS.forEach(r => html += regionChip(r.id, r.label, activeRegion === r.id));
+        // Individual cities (sorted)
+        sortCities(Array.from(allCities)).forEach(c => html += chip('city', c, c, activeCityFilters.has(c)));
+        const keepScroll = cityEl.scrollTop;
+        cityEl.innerHTML = html;
+        // Box height = exactly 3 rows
+        cityEl.style.maxHeight = 'none';
+        const chips = [...cityEl.querySelectorAll('.chip')];
+        const tops = [...new Set(chips.map(c => c.offsetTop))].sort((x, y) => x - y);
+        if (tops.length > 3) {
+            const chipH = chips[0].offsetHeight;
+            cityEl.style.maxHeight = Math.round(6 + (tops[2] - tops[0]) + chipH + 6) + 'px';
+        }
+        if (citiesJumpTop) { cityEl.scrollTop = 0; citiesJumpTop = false; }
+        else cityEl.scrollTop = keepScroll;
+
+        // 外地 chips with counts
+        const counts = {};
+        restaurants.forEach(r => { const a = awayRegionOf(r); if (a) counts[a] = (counts[a] || 0) + 1; });
+        const used = AWAY_REGIONS.filter(a => counts[a.id]);
+        document.getElementById('away-group').style.display = used.length ? '' : 'none';
+        document.getElementById('away-sum').textContent = used.length ? `（${used.length} 个区）` : '';
+        document.getElementById('away-filters').innerHTML = used.map(a =>
+            `<div class="chip region-chip${activeAway.has(a.id) ? ' active' : ''}" data-filter-type="away" data-filter-value="${a.id}" onclick="selectFilter(this)">${a.label} <span style="opacity:.7;font-size:0.72rem">${counts[a.id]}</span></div>`).join('');
+
+        const cuisineEl = document.getElementById('cuisine-filters');
+        html = chip('cuisine','all','全部', activeCuisineFilters.size===0);
+        Array.from(allCuisines).sort().forEach(c => html += chip('cuisine',c,c, activeCuisineFilters.has(c)));
+        cuisineEl.innerHTML = html;
+
+        const tagEl = document.getElementById('tag-filters');
+        html = chip('tag','all','全部', activeTagFilters.size===0);
+        Array.from(allTags).sort().forEach(t => html += chip('tag',t,t, activeTagFilters.has(t)));
+        tagEl.innerHTML = html;
+
+        // Cuisine datalist: recent first, then rest alphabetically
+        const dl = document.getElementById('cuisine-suggestions');
+        dl.innerHTML = '';
+        const recentCuisines = JSON.parse(localStorage.getItem('recentCuisines') || '[]');
+        const others = Array.from(allCuisines).sort().filter(v => !recentCuisines.includes(v));
+        [...recentCuisines.filter(c => allCuisines.has(c)), ...others].forEach(v => {
+            const o = document.createElement('option'); o.value = v; dl.appendChild(o);
+        });
+        updateTagDatalist();
+    }
+    function selectFilter(el) {
+        const type  = el.dataset.filterType;
+        const value = el.dataset.filterValue;
+
+        // Clicking any city / region chip exits location mode
+        if (type === 'city' || type === 'region' || type === 'away') {
+            if (locationMode) {
+                locationMode = false; userLat = null; userLng = null;
+                hideMe();
+                const btn  = document.getElementById('locate-btn');
+                const menu = document.getElementById('radius-menu');
+                if (btn)  btn.classList.remove('active','loading');
+                if (menu) menu.style.display = 'none';
+                hideRadiusOptions();
+            }
+        }
+
+        if (type === 'away') {
+            activeRegion = null; activeCityFilters.clear();
+            if (activeAway.has(value)) activeAway.delete(value);
+            else { activeAway.add(value); setScopeQuiet(false); }
+        } else if (type === 'region') {
+            activeAway.clear();
+            // Toggle region: selecting same one deactivates it
+            if (activeRegion === value) {
+                activeRegion = null;
+                activeCityFilters.clear();
+            } else {
+                activeRegion = value;
+                activeCityFilters.clear();
+                // Load the region's cities into activeCityFilters
+                const region = REGIONS.find(r => r.id === value);
+                if (region) {
+                    region.cities.forEach(c => activeCityFilters.add(c));
+                    rememberCities(region.cities);
+                    citiesJumpTop = true;
+                }
+            }
+        } else if (type === 'city') {
+            // Selecting an individual city clears any active region
+            activeRegion = null; activeAway.clear();
+            // A city with only non-local restaurants (not yet in any 外地区): switch to 全部 so it shows
+            if (value !== 'all' && !activeCityFilters.has(value) &&
+                !restaurants.some(r => r.city === value && isLocalRestaurant(r))) setScopeQuiet(false);
+            if (value === 'all') { activeCityFilters.clear(); }
+            else {
+                if (activeCityFilters.has(value)) activeCityFilters.delete(value);
+                else { activeCityFilters.add(value); rememberCities([value]); citiesJumpTop = true; }
+            }
+        } else {
+            const set = type==='cuisine' ? activeCuisineFilters : activeTagFilters;
+            if (value === 'all') { set.clear(); }
+            else { set.has(value) ? set.delete(value) : set.add(value); }
+        }
+        updateFilterChips(); applyFilters();
+    }
+    function clearAllFilters() {
+        activeCityFilters.clear(); activeCuisineFilters.clear(); activeTagFilters.clear();
+        activeRegion = null; activeAway.clear();
+        document.getElementById('name-search').value = '';
+        updateFilterChips(); applyFilters();
+    }
+
+    function applyFilters(keepSingle) {
+        if (routeState) {
+            if (keepSingle === true) return;   // data refresh while in route mode: keep route view
+            clearRoute();                      // any filter action exits route mode
+        }
+        if (keepSingle !== true) singleId = null;
+        const nameQ   = (document.getElementById('name-search')?.value || '').trim().toLowerCase();
+        const hasCuisine = activeCuisineFilters.size > 0;
+        const hasTag     = activeTagFilters.size > 0;
+
+        const filtered = restaurants.filter(r => {
+            // 外地 region selected: only that region (ignores scope and city filters)
+            if (activeAway.size && !locationMode) {
+                if (!activeAway.has(awayRegionOf(r))) return false;
+            } else
+            // Local scope: only LA County + Orange County
+            if (localScope && !locationMode && !isLocalRestaurant(r)) return false;
+
+            // Location mode: only show restaurants within radius of user
+            if (locationMode && userLat !== null) {
+                const km = haversineKm(userLat, userLng, r.lat, r.lng);
+                if (km > activeRadiusMiles * KM_PER_MILE) return false;
+            }
+
+            const cityOk = (!locationMode && !activeAway.size)
+                ? (activeCityFilters.size===0 || activeCityFilters.has(r.city))
+                : true; // city filter inactive while in location mode
+
+            let contentOk;
+            if (!hasCuisine && !hasTag) {
+                contentOk = true;
+            } else if (hasCuisine && !hasTag) {
+                contentOk = activeCuisineFilters.has(r.cuisine);
+            } else if (!hasCuisine && hasTag) {
+                contentOk = Array.from(activeTagFilters).some(t => r.tags && r.tags.includes(t));
+            } else {
+                contentOk = activeCuisineFilters.has(r.cuisine) ||
+                            Array.from(activeTagFilters).some(t => r.tags && r.tags.includes(t));
+            }
+
+            const nameOk   = !nameQ || [r.name||'', r.note||'', (r.tags||[]).join(' ')]
+                                        .some(s => s.toLowerCase().includes(nameQ));
+            return cityOk && contentOk && nameOk;
+        });
+        const single = singleId && restaurants.find(r => r.id === singleId);
+        if (singleId && !single) singleId = null;   // deleted
+        renderList(single ? [single] : filtered);
+        renderMarkers(filtered);
+        if (locationMode && userLat !== null) zoomToRadius(filtered);
+    }
+
+    // ── Render List ──
+    function renderList(filtered) {
+        const c = document.getElementById('rest-list');
+        document.getElementById('list-title').textContent = `🗒️ 餐厅列表 (${filtered.length})`;
+        const bar = document.getElementById('single-bar');
+        bar.classList.toggle('visible', !!singleId);
+        if (singleId && filtered[0]) document.getElementById('single-bar-text').textContent = `只显示：${filtered[0].name}`;
+        if (!filtered.length) { c.innerHTML = '<div class="empty-message">没有符合条件的餐厅 😕</div>'; return; }
+
+        c.innerHTML = filtered.map(r => {
+            const cls = cuisineClass(r.cuisine);
+            // ④ Use name + address for more accurate navigation
+            const mapsUrl  = `https://maps.google.com/?q=${encodeURIComponent(r.name + ' ' + r.address)}`;
+            const tagsHtml = r.tags && r.tags.length
+                ? `<div class="tags-row">${r.tags.map(t=>`<span class="tag-small">${escHtml(t)}</span>`).join('')}</div>` : '';
+            const noteHtml = r.note ? `<div class="note-text">📝 ${escHtml(r.note)}</div>` : '';
+            return `
+                <div class="rest-card" data-id="${r.id}" onclick="focusMarker('${r.id}')">
+                    <div class="card-actions">
+                        <button class="card-btn edit" onclick="event.stopPropagation();editRestaurant('${r.id}')">✏️</button>
+                        <button class="card-btn del"  onclick="event.stopPropagation();deleteRestaurant('${r.id}')">🗑️</button>
+                    </div>
+                    <div class="name">${escHtml(r.name)}</div>
+                    <div class="meta">📍 <a class="nav-link" href="${mapsUrl}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escHtml(r.address)}</a></div>
+                    <div class="meta">🏙️ ${escHtml(r.city)}</div>
+                    <span class="tag-cuisine ${cls}">${escHtml(r.cuisine)}</span>
+                    ${tagsHtml}${noteHtml}
+                </div>`;
+        }).join('');
+    }
+
+    // ── Render Markers ── (flag emoji + name label, auto-position to avoid overlap)
+    function formatMarkerName(name) {
+        if (!name) return '';
+        const CJK = /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/;
+        const line = s => `<span style="display:block;white-space:nowrap">${s}</span>`;
+
+        // Helper: break an English string into ≤14-char whole-word chunks
+        function breakEnglish(str) {
+            const words = str.split(/\s+/);
+            const chunks = []; let cur = '';
+            words.forEach(w => {
+                const candidate = cur ? cur + ' ' + w : w;
+                if (candidate.length > 14 && cur) { chunks.push(cur); cur = w; }
+                else cur = candidate;
+            });
+            if (cur) chunks.push(cur);
+            return chunks;
+        }
+
+        if (!CJK.test(name)) {
+            return breakEnglish(name).map(line).join('');
+        }
+
+        // Mixed Chinese + English: split on first whitespace
+        const spaceIdx = name.search(/\s/);
+        let chinesePart = name, englishPart = '';
+        if (spaceIdx > 0) {
+            chinesePart = name.substring(0, spaceIdx).trim();
+            englishPart = name.substring(spaceIdx + 1).trim();
+        }
+
+        // English lines, used to decide how many Chinese chars fit per line
+        const engLines = englishPart ? breakEnglish(englishPart) : [];
+        // Widest English chunk (char count)
+        const maxEngLen = engLines.reduce((mx, l) => Math.max(mx, l.length), 0);
+        // Equiv Chinese chars: English char ≈ 0.55× Chinese char width
+        const charsPerLine = Math.max(5, Math.round(maxEngLen * 0.55));
+
+        const lines = [];
+        for (let i = 0; i < chinesePart.length; i += charsPerLine) {
+            lines.push(line(escHtml(chinesePart.substring(i, i + charsPerLine))));
+        }
+        engLines.forEach(l => lines.push(line(escHtml(l))));
+        return lines.join('');
+    }
+
+    // Fix 2: only use left/right — east marker → label right, west marker → label left
+    function computeLabelPositions(filtered) {
+        const THRESH = 0.004;
+        const result = {};
+        filtered.forEach(r => result[r.id] = 'right');
+
+        for (let i = 0; i < filtered.length; i++) {
+            for (let j = i + 1; j < filtered.length; j++) {
+                const a = filtered[i], b = filtered[j];
+                if (Math.abs(a.lat - b.lat) < THRESH && Math.abs(a.lng - b.lng) < THRESH) {
+                    // More-east (higher lng) keeps label on right; more-west gets left
+                    result[a.id] = a.lng >= b.lng ? 'right' : 'left';
+                    result[b.id] = a.lng >= b.lng ? 'left'  : 'right';
+                }
+            }
+        }
+        return result;
+    }
+
+    function renderMarkers(filtered) {
+        markers.forEach(m => { try { m.map = null; } catch(e) {} }); markers = [];
+        if (!filtered.length) return;
+
+        const bounds   = new google.maps.LatLngBounds();
+        const labelPos = computeLabelPositions(filtered);
+
+        filtered.forEach(r => {
+            const pos     = { lat: r.lat, lng: r.lng };
+            const mapsUrl = `https://maps.google.com/?q=${encodeURIComponent(r.name + ' ' + r.address)}`;
+            const flag    = cuisineFlag(r.cuisine);
+            const dir     = labelPos[r.id];
+
+            const el = document.createElement('div');
+            el.className = `custom-marker${dir !== 'right' ? ' lbl-' + dir : ''}`;
+            el.innerHTML = `<span class="flag">${flag}</span><span class="mname">${formatMarkerName(r.name)}</span>`;
+
+            let marker;
+            try {
+                marker = new google.maps.marker.AdvancedMarkerElement({
+                    position: pos, map, content: el, title: r.name
+                });
+            } catch(e) {
+                marker = new google.maps.Marker({ position: pos, map, title: r.name });
+            }
+            marker._id  = r.id;
+            marker._lat = r.lat;
+            marker._lng = r.lng;
+            marker.addListener('click', () => openInfoWindow(marker, r, mapsUrl));
+
+            markers.push(marker);
+            bounds.extend(pos);
+        });
+
+        // In location mode, keep the map centered on user — don't fitBounds to markers
+        if (!locationMode) {
+            map.fitBounds(bounds);
+            google.maps.event.addListenerOnce(map, 'idle', () => {
+                if (map.getZoom() > 13) map.setZoom(13);
+                applyMarkerSpread();
+            });
+        } else {
+            applyMarkerSpread();
+        }
+    }
+
+    function scrollPanelTop() {
+        const panel = document.getElementById('left-panel');
+        if (panel) panel.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    // Show back-to-top button when panel scrolled down > 80px
+    document.addEventListener('DOMContentLoaded', () => {
+        const panel = document.getElementById('left-panel');
+        const btn   = document.getElementById('back-top-btn');
+        if (panel && btn) {
+            panel.addEventListener('scroll', () => {
+                btn.classList.toggle('visible', panel.scrollTop > 80);
+            }, { passive: true });
+        }
+    });
+
+    // ③ Panel collapse / restore (mobile only)
+    function collapsePanel() {
+        const panel = document.getElementById('left-panel');
+        const btn   = document.getElementById('restore-btn');
+        if (!panel) return;
+        panel.classList.add('collapsed');
+        if (btn) btn.classList.add('visible');
+    }
+    function restorePanel() {
+        const panel = document.getElementById('left-panel');
+        const btn   = document.getElementById('restore-btn');
+        if (!panel) return;
+        panel.classList.remove('collapsed');
+        if (btn) btn.classList.remove('visible');
+    }
+
+    // Swipe-down on drag handle to collapse
+    (function() {
+        const handle = document.getElementById('panel-handle');
+        if (!handle) return;
+        let startY = null;
+        handle.addEventListener('touchstart', e => { startY = e.touches[0].clientY; }, { passive: true });
+        handle.addEventListener('touchend',   e => {
+            if (startY === null) return;
+            const dy = e.changedTouches[0].clientY - startY;
+            if (dy > 30) collapsePanel();   // swipe down → collapse
+            else if (dy < -30) restorePanel(); // swipe up → restore
+            startY = null;
+        }, { passive: true });
+        // Also allow tap on handle to toggle
+        handle.addEventListener('click', () => {
+            const panel = document.getElementById('left-panel');
+            if (panel.classList.contains('collapsed')) restorePanel();
+            else collapsePanel();
+        });
+    })();
+    // Converts lat/lng → pixel at the current map zoom using Mercator projection
+    // ── Geolocation ──
+    let activeRadiusMiles = 1; // default 1 mile
+    const KM_PER_MILE = 1.60934;
+
+    function haversineKm(lat1, lng1, lat2, lng2) {
+        const R = 6371;
+        const dLat = (lat2 - lat1) * Math.PI / 180;
+        const dLng = (lng2 - lng1) * Math.PI / 180;
+        const a = Math.sin(dLat/2)**2 +
+                  Math.cos(lat1*Math.PI/180) * Math.cos(lat2*Math.PI/180) * Math.sin(dLng/2)**2;
+        return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+    }
+
+    function locateMe() {
+        if (!navigator.geolocation) { alert('您的浏览器不支持定位功能。'); return; }
+        const btn  = document.getElementById('locate-btn');
+        const menu = document.getElementById('radius-menu');
+
+        // Already active: hide menu and exit location mode
+        if (locationMode) {
+            locationMode = false; userLat = null; userLng = null;
+            hideMe();
+            btn.classList.remove('active', 'loading');
+            menu.style.display = 'none';
+            applyFilters();
+            return;
+        }
+
+        btn.classList.add('loading');
+        navigator.geolocation.getCurrentPosition(
+            pos => {
+                userLat = pos.coords.latitude;
+                userLng = pos.coords.longitude;
+                locationMode = true;
+                activeRadiusMiles = 1;
+                btn.classList.remove('loading'); btn.classList.add('active');
+                menu.style.display = 'flex';
+                updateActiveRadiusLabel();
+                showMe();
+                zoomToRadius();
+                applyFilters();
+            },
+            err => {
+                btn.classList.remove('loading');
+                alert('无法获取位置：' + (err.message || '请检查定位权限'));
+            },
+            { enableHighAccuracy: true, timeout: 8000 }
+        );
+    }
+
+    // Show where I am: blue dot + the radius circle
+    function showMe() {
+        if (userLat === null) return;
+        const pos = { lat: userLat, lng: userLng };
+        if (!meMarker) {
+            const el = document.createElement('div');
+            el.className = 'me-dot';
+            try {
+                meMarker = new google.maps.marker.AdvancedMarkerElement({
+                    position: pos, map, content: el, title: '我的位置', zIndex: 20
+                });
+            } catch (e) {
+                meMarker = new google.maps.Marker({ position: pos, map, title: '我的位置', zIndex: 20 });
+            }
+        } else {
+            meMarker.position = pos;
+            meMarker.map = map;
+        }
+        const radiusM = activeRadiusMiles * KM_PER_MILE * 1000;
+        if (!meCircle) {
+            meCircle = new google.maps.Circle({
+                map, center: pos, radius: radiusM, clickable: false,
+                strokeColor: '#1a73e8', strokeOpacity: 0.6, strokeWeight: 1.5,
+                fillColor: '#1a73e8', fillOpacity: 0.08, zIndex: 1
+            });
+        } else {
+            meCircle.setCenter(pos);
+            meCircle.setRadius(radiusM);
+            meCircle.setMap(map);
+        }
+    }
+    function hideMe() {
+        if (meMarker) { try { meMarker.map = null; } catch (e) { meMarker.setMap(null); } }
+        if (meCircle) meCircle.setMap(null);
+    }
+
+    function zoomToRadius(filtered) {
+        if (!userLat) return;
+        const bounds = new google.maps.LatLngBounds();
+        bounds.extend({ lat: userLat, lng: userLng });
+        if (filtered && filtered.length) {
+            filtered.forEach(r => { if (r.lat && r.lng) bounds.extend({ lat: r.lat, lng: r.lng }); });
+        }
+        map.fitBounds(bounds, 20);
+        // Don't zoom in too close, don't zoom out too far
+        const maxZoom = { 1: 15, 3: 15, 5: 14, 10: 13 };
+        google.maps.event.addListenerOnce(map, 'idle', () => {
+            const max = maxZoom[activeRadiusMiles] || 12;
+            if (map.getZoom() > max) map.setZoom(max);
+        });
+    }
+
+    function setRadius(miles) {
+        activeRadiusMiles = miles;
+        updateActiveRadiusLabel();
+        showMe();
+        zoomToRadius();
+        applyFilters();
+    }
+    function updateActiveRadiusLabel() {
+        [1, 3, 5, 10].forEach(m => {
+            const b = document.getElementById('opt-' + m);
+            if (!b) return;
+            if (m === activeRadiusMiles) b.classList.add('active-radius');
+            else b.classList.remove('active-radius');
+        });
+    }
+
+    function latLngToPixel(lat, lng) {
+        const scale = Math.pow(2, map.getZoom()) * 256;
+        const siny  = Math.min(Math.max(Math.sin(lat * Math.PI / 180), -0.9999), 0.9999);
+        return {
+            x: scale * (lng / 360 + 0.5),
+            y: scale * (0.5 - Math.log((1 + siny) / (1 - siny)) / (4 * Math.PI))
+        };
+    }
+
+    function applyMarkerSpread() {
+        if (!markers.length) return;
+        // Just enough to stop icon overlap (~18px emoji), with 4px breathing room
+        const PIXEL_THRESH = 26;
+
+        markers.forEach(m => {
+            if (m.content) m.content.style.transform = '';
+        });
+
+        for (let i = 0; i < markers.length; i++) {
+            for (let j = i + 1; j < markers.length; j++) {
+                const mi = markers[i], mj = markers[j];
+                const pi = latLngToPixel(mi._lat, mi._lng);
+                const pj = latLngToPixel(mj._lat, mj._lng);
+                const dx = pi.x - pj.x;
+                const dy = pi.y - pj.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+
+                if (dist < PIXEL_THRESH && dist > 0) {
+                    // Push by minimum amount — just enough to separate, no more
+                    const push  = (PIXEL_THRESH - dist) / 2 + 2;
+                    const angle = Math.atan2(dy, dx);
+                    const ox    = Math.cos(angle) * push;
+                    const oy    = Math.sin(angle) * push;
+                    if (mi.content) mi.content.style.transform = `translate(${ox}px, ${oy}px)`;
+                    if (mj.content) mj.content.style.transform = `translate(${-ox}px, ${-oy}px)`;
+                }
+            }
+        }
+    }
+
+    // Re-spread whenever the user zooms
+    function hookZoomSpread() {
+        map.addListener('zoom_changed', () => {
+            // Small delay so zoom animation finishes before we recalculate pixels
+            setTimeout(applyMarkerSpread, 300);
+        });
+    }
+
+    function openInfoWindow(marker, r, mapsUrl) {
+        infoWindow.setContent(`
+            <div class="info-window-content">
+                <h4 style="cursor:pointer;text-decoration:underline dotted;" onclick="scrollToCard('${r.id}')" title="在列表中找到此餐厅">${escHtml(r.name)}</h4>
+                <p>📍 <a class="iw-nav" href="${mapsUrl}" target="_blank" rel="noopener">${escHtml(r.address)}</a></p>
+                <p>🏙️ ${escHtml(r.city)}</p>
+                <p>🍽️ ${escHtml(r.cuisine)}</p>
+                ${r.tags&&r.tags.length?`<p>🏷️ ${r.tags.map(t=>escHtml(t)).join(' · ')}</p>`:''}
+                ${r.note?`<p>📝 ${escHtml(r.note)}</p>`:''}
+            </div>`);
+        infoWindow.open(map, marker);
+    }
+
+    // Click name in popup → list shows only this restaurant (map unchanged)
+    function scrollToCard(id) {
+        infoWindow.close();
+        const r = restaurants.find(r => r.id === id);
+        if (!r) return;
+        if (routeState) { highlightCard(id); return; }
+        singleId = id;
+        renderList([r]);
+        restorePanel();
+        const panel = document.querySelector('.left-panel');
+        const section = document.querySelector('.restaurant-list-section');
+        if (panel && section) {
+            const top = panel.scrollTop + section.getBoundingClientRect().top - panel.getBoundingClientRect().top - 8;
+            panel.scrollTo({ top, behavior: 'smooth' });
+        }
+        const card = document.querySelector(`.rest-card[data-id="${id}"]`);
+        if (card) {
+            card.style.transition = 'box-shadow 0.2s, outline 0.2s';
+            card.style.outline = '2.5px solid #e8472a';
+            card.style.boxShadow = '0 0 0 4px rgba(232,71,42,0.2)';
+            setTimeout(() => { card.style.outline = ''; card.style.boxShadow = ''; }, 1800);
+        }
+    }
+
+    function exitSingle() {
+        singleId = null;
+        applyFilters();
+    }
+
+    // ═══════════════ 沿途找餐厅 (Route mode) ═══════════════
+    const API_KEY = new URL(document.querySelector('script[src*="maps/api/js"]').src).searchParams.get('key');
+
+    document.querySelectorAll('#rt-limit button').forEach(b => b.addEventListener('click', () => {
+        document.querySelectorAll('#rt-limit button').forEach(x => x.classList.remove('active'));
+        b.classList.add('active');
+    }));
+
+    function openRouteModal() {
+        document.getElementById('rt-progress').textContent = '';
+        document.getElementById('route-modal').classList.add('open');
+    }
+    function closeRouteModal() { document.getElementById('route-modal').classList.remove('open'); }
+    function rtProgress(t) { document.getElementById('rt-progress').textContent = t; }
+
+    async function gpost(url, body, fieldMask) {
+        const res = await fetch(url, {
+            method: 'POST',
+            // Send the full page URL as Referer (browser default sends only the domain,
+            // which doesn't match the key's ".../irvine-foodmap/*" website restriction)
+            referrerPolicy: 'no-referrer-when-downgrade',
+            headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': API_KEY, 'X-Goog-FieldMask': fieldMask },
+            body: JSON.stringify(body)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            const msg = (data.error && data.error.message) || res.status;
+            const e = new Error(msg); e.status = res.status; throw e;
+        }
+        return data;
+    }
+
+    function getHere() {
+        return new Promise((ok, fail) => navigator.geolocation
+            ? navigator.geolocation.getCurrentPosition(p => ok({ lat: p.coords.latitude, lng: p.coords.longitude }),
+                () => fail(new Error('无法获取当前位置，请填写起点')), { enableHighAccuracy: true, timeout: 8000 })
+            : fail(new Error('无法获取当前位置，请填写起点')));
+    }
+
+    // Encoded polyline → [{lat,lng}]
+    function decodePolyline(str) {
+        let i = 0, lat = 0, lng = 0; const out = [];
+        while (i < str.length) {
+            for (const k of [0, 1]) {
+                let b, shift = 0, result = 0;
+                do { b = str.charCodeAt(i++) - 63; result |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
+                const d = (result & 1) ? ~(result >> 1) : (result >> 1);
+                if (k === 0) lat += d; else lng += d;
+            }
+            out.push({ lat: lat / 1e5, lng: lng / 1e5 });
+        }
+        return out;
+    }
+
+    // Nearest point on route: distance (m), along-route distance (m), projected point
+    function nearestOnRoute(path, cum, p) {
+        const kx = 111320 * Math.cos(p.lat * Math.PI / 180), ky = 110540;
+        let best = { d: Infinity };
+        for (let i = 0; i < path.length - 1; i++) {
+            const a = path[i], b = path[i + 1];
+            const ax = (a.lng - p.lng) * kx, ay = (a.lat - p.lat) * ky;
+            const bx = (b.lng - p.lng) * kx, by = (b.lat - p.lat) * ky;
+            const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+            let t = L2 ? -(ax * dx + ay * dy) / L2 : 0; t = Math.max(0, Math.min(1, t));
+            const x = ax + t * dx, y = ay + t * dy, d = Math.hypot(x, y);
+            if (d < best.d) best = { d, along: cum[i] + t * (cum[i + 1] - cum[i]),
+                pt: { lat: a.lat + t * (b.lat - a.lat), lng: a.lng + t * (b.lng - a.lng) } };
+        }
+        return best;
+    }
+    function cumulative(path) {
+        const cum = [0];
+        for (let i = 1; i < path.length; i++) {
+            const a = path[i - 1], b = path[i];
+            const kx = 111320 * Math.cos(a.lat * Math.PI / 180);
+            cum.push(cum[i - 1] + Math.hypot((b.lng - a.lng) * kx, (b.lat - a.lat) * 110540));
+        }
+        return cum;
+    }
+
+    const fmtMi  = m => (m / 1609.34 < 10 ? (m / 1609.34).toFixed(1) : Math.round(m / 1609.34)) + ' mi';
+    const fmtDur = s => { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h}小时${m}分` : `${m}分钟`; };
+    const secs   = d => parseInt(d || '0', 10);
+
+    const CORRIDOR_M = 8000;     // pre-filter: within ~5 miles of the route
+    const MAX_SAVED = 25, MAX_GOOGLE = 20;
+
+    async function runRoute() {
+        const fromTxt = document.getElementById('rt-from').value.trim();
+        const toTxt   = document.getElementById('rt-to').value.trim();
+        if (!toTxt) { rtProgress('请填写终点'); return; }
+        const limit     = +document.querySelector('#rt-limit button.active').dataset.min;
+        const useGoogle = document.getElementById('rt-google').checked;
+        const kw        = document.getElementById('rt-kw').value.trim() || 'restaurant';
+        const go = document.getElementById('rt-go'); go.disabled = true;
+
+        try {
+            const fromEl = document.getElementById('rt-from'), toEl = document.getElementById('rt-to');
+            let origin;
+            if (fromTxt) origin = fromEl.dataset.placeId ? { placeId: fromEl.dataset.placeId } : { address: fromTxt };
+            else {
+                rtProgress('正在获取当前位置…');
+                const h = await getHere();
+                origin = { location: { latLng: { latitude: h.lat, longitude: h.lng } } };
+            }
+            rtProgress('正在计算路线…');
+            const destination = toEl.dataset.placeId ? { placeId: toEl.dataset.placeId } : { address: toTxt };
+            const FM = 'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.description';
+            const base = { origin, destination, travelMode: 'DRIVE', routingPreference: 'TRAFFIC_AWARE', languageCode: 'zh-CN' };
+            const viaEl = document.getElementById('rt-via'), viaTxt = viaEl.value.trim();
+            let list;
+            if (viaTxt) {
+                // 途经: only routes that pass through this point (no direct route)
+                const v = await gpost('https://routes.googleapis.com/directions/v2:computeRoutes', {
+                    ...base, intermediates: [{ via: true, ...(viaEl.dataset.placeId ? { placeId: viaEl.dataset.placeId } : { address: viaTxt }) }]
+                }, FM);
+                if (!v.routes || !v.routes.length) throw new Error('找不到经过「' + viaTxt + '」的路线');
+                list = v.routes.slice(0, 1).map(r => ({ ...r, description: '经 ' + viaTxt.split(',')[0] + (r.description ? ' · ' + r.description : '') }));
+            } else {
+                const data = await gpost('https://routes.googleapis.com/directions/v2:computeRoutes',
+                    { ...base, computeAlternativeRoutes: true }, FM);
+                if (!data.routes || !data.routes.length) throw new Error('找不到路线，请检查起点和终点');
+                list = data.routes.slice(0, 3);
+            }
+
+            const routes = list.map(r => {
+                const path = decodePolyline(r.polyline.encodedPolyline);
+                return { ...r, path, cum: cumulative(path) };
+            });
+
+            // Exit other modes, enter route mode
+            if (singleId) singleId = null;
+            clearRoute();
+            routeState = { routes, sel: 0, limit, useGoogle, kw, cands: {} };
+            await computeCandidates(0);
+            closeRouteModal();
+            showRoute();
+        } catch (e) {
+            const m = String(e.message || e);
+            if (e.status === 403 || /not been used|disabled|API_KEY|blocked/i.test(m))
+                rtProgress('⚠️ Google API 还没开通或 key 没授权：' + m.slice(0, 160));
+            else rtProgress('⚠️ ' + m);
+            console.error(e);
+        } finally { go.disabled = false; }
+    }
+
+    // Find restaurants near route #idx and compute real detour times (cached per route)
+    async function computeCandidates(idx) {
+        if (routeState.cands[idx]) return;
+        const rt = routeState.routes[idx];
+        let list = [];
+
+        // 1) Saved restaurants near the corridor
+        restaurants.filter(r => r.lat && r.lng).forEach(r => {
+            const n = nearestOnRoute(rt.path, rt.cum, { lat: r.lat, lng: r.lng });
+            if (n.d <= CORRIDOR_M) list.push({ kind: 'saved', id: r.id, r, lat: r.lat, lng: r.lng, name: r.name, ...n });
+        });
+        list.sort((a, b) => a.d - b.d); list = list.slice(0, MAX_SAVED);
+
+        // 2) Optional: Google places along the route
+        if (routeState.useGoogle) {
+            rtProgress('正在搜索沿途餐厅…');
+            try {
+                const g = await gpost('https://places.googleapis.com/v1/places:searchText', {
+                    textQuery: routeState.kw, maxResultCount: MAX_GOOGLE,
+                    searchAlongRouteParameters: { polyline: { encodedPolyline: rt.polyline.encodedPolyline } }
+                }, 'places.id,places.displayName,places.formattedAddress,places.location,places.rating,places.userRatingCount,places.primaryTypeDisplayName');
+                (g.places || []).forEach(pl => {
+                    const p = { lat: pl.location.latitude, lng: pl.location.longitude };
+                    const name = pl.displayName ? pl.displayName.text : '';
+                    // skip ones already saved (same spot)
+                    if (restaurants.some(r => Math.abs(r.lat - p.lat) < 0.0008 && Math.abs(r.lng - p.lng) < 0.0008)) return;
+                    const n = nearestOnRoute(rt.path, rt.cum, p);
+                    list.push({ kind: 'google', id: 'g_' + pl.id, name, address: pl.formattedAddress || '',
+                        rating: pl.rating, count: pl.userRatingCount,
+                        type: pl.primaryTypeDisplayName ? pl.primaryTypeDisplayName.text : '', ...p, ...n });
+                });
+            } catch (e) { console.error(e); showMapMsg('⚠️ 沿途 Google 搜索失败', true); }
+        }
+
+        // 3) Real drive time (with live traffic) from nearest route point → restaurant; detour ≈ ×2
+        rtProgress(`正在计算绕路时间（${list.length} 家）…`);
+        await Promise.all(list.map(async c => {
+            try {
+                const m = await gpost('https://routes.googleapis.com/distanceMatrix/v2:computeRouteMatrix', {
+                    origins: [{ waypoint: { location: { latLng: { latitude: c.pt.lat, longitude: c.pt.lng } } } }],
+                    destinations: [{ waypoint: { location: { latLng: { latitude: c.lat, longitude: c.lng } } } }],
+                    travelMode: 'DRIVE', routingPreference: 'TRAFFIC_AWARE'
+                }, 'originIndex,destinationIndex,duration,distanceMeters,condition');
+                const el = Array.isArray(m) ? m[0] : null;
+                c.detourMin = el && el.duration ? Math.round(secs(el.duration) * 2 / 60) : null;
+            } catch (e) { c.detourMin = null; console.error(e); }
+        }));
+        // Fallback when drive time unavailable: rough estimate from straight distance (~30 mph)
+        list.forEach(c => { if (c.detourMin == null) { c.detourMin = Math.round(c.d * 1.4 * 2 / 13.4 / 60); c.estimated = true; } });
+        list.sort((a, b) => a.along - b.along);
+        routeState.cands[idx] = list;
+        rtProgress('');
+    }
+
+    function showRoute() {
+        const st = routeState, rt = st.routes[st.sel];
+        // Lines: selected route blue & thick, alternatives grey & clickable
+        routeLines.forEach(l => l.setMap(null)); routeLines = [];
+        st.routes.forEach((r, i) => {
+            const line = new google.maps.Polyline({
+                path: r.path, map,
+                strokeColor: i === st.sel ? '#1a73e8' : '#9aa0a6',
+                strokeOpacity: i === st.sel ? 0.9 : 0.7, strokeWeight: i === st.sel ? 6 : 4,
+                zIndex: i === st.sel ? 2 : 1, clickable: i !== st.sel
+            });
+            if (i !== st.sel) line.addListener('click', () => selectRoute(i));
+            routeLines.push(line);
+        });
+
+        const shown = st.cands[st.sel].filter(c => c.detourMin <= st.limit);
+        const saved = shown.filter(c => c.kind === 'saved').map(c => c.r);
+
+        // Markers: saved ones use normal markers; Google ones get blue-label markers
+        renderMarkers(saved);
+        gMarkers.forEach(m => { try { m.map = null; } catch (e) {} }); gMarkers = [];
+        shown.filter(c => c.kind === 'google').forEach(c => {
+            const el = document.createElement('div');
+            el.className = 'custom-marker g-marker';
+            el.innerHTML = `<span class="flag">📍</span><span class="mname">${formatMarkerName(c.name)}</span>`;
+            const mk = new google.maps.marker.AdvancedMarkerElement({ position: { lat: c.lat, lng: c.lng }, map, content: el, title: c.name });
+            mk._id = c.id;
+            mk.addListener('click', () => openGoogleInfo(mk, c));
+            gMarkers.push(mk);
+        });
+        const b = new google.maps.LatLngBounds(); rt.path.forEach(p => b.extend(p));
+        map.fitBounds(b);
+
+        renderRouteBar(shown.length);
+        renderRouteList(shown);
+        // Keep panel as the user left it (collapsed = full map)
+    }
+
+    function renderRouteBar(n) {
+        const st = routeState, rt = st.routes[st.sel];
+        const routeChips = st.routes.length > 1 ? `<div class="rb-row">${st.routes.map((r, i) =>
+            `<button class="rb-chip${i === st.sel ? ' active' : ''}" onclick="selectRoute(${i})">${escHtml(r.description || '路线' + (i + 1))} · ${fmtDur(secs(r.duration))}</button>`).join('')}</div>` : '';
+        const limitChips = `<div class="rb-row">${[5, 10, 15, 20].map(m =>
+            `<button class="rb-chip${m === st.limit ? ' active' : ''}" onclick="setRouteLimit(${m})">≤${m}分钟</button>`).join('')}</div>`;
+        const bar = document.getElementById('route-bar');
+        bar.innerHTML = `
+            <div class="rb-top">
+                <span>🧭 ${escHtml(rt.description || '')} · ${fmtMi(rt.distanceMeters)} · ${fmtDur(secs(rt.duration))} · 沿途 <b>${n}</b> 家</span>
+                <button class="rb-exit" onclick="exitRoute()">退出路线</button>
+            </div>${routeChips}${limitChips}`;
+        bar.classList.add('visible');
+        document.getElementById('list-title').textContent = `🧭 沿途餐厅 (${n})`;
+        document.getElementById('single-bar').classList.remove('visible');
+    }
+
+    function renderRouteList(shown) {
+        const c = document.getElementById('rest-list');
+        if (!shown.length) {
+            c.innerHTML = `<div class="empty-message">这条路线 ${routeState.limit} 分钟绕路内没有餐厅 😕<br>试试放宽绕路时间${routeState.useGoogle ? '' : '，或打开 Google 搜索'}</div>`;
+            return;
+        }
+        c.innerHTML = shown.map(x => {
+            const cls = x.detourMin <= 5 ? '' : x.detourMin <= 12 ? ' mid' : ' far';
+            const badge = `<span class="detour-badge${cls}">🚗 绕路约 ${x.detourMin} 分钟${x.estimated ? '（估算）' : ''}</span><span class="meta" style="display:inline">距起点 ${fmtMi(x.along)}</span>`;
+            if (x.kind === 'saved') {
+                const r = x.r;
+                const mapsUrl = `https://maps.google.com/?q=${encodeURIComponent(r.name + ' ' + r.address)}`;
+                return `
+                <div class="rest-card" data-id="${r.id}" onclick="focusMarker('${r.id}')">
+                    <div class="name">${escHtml(r.name)}</div>
+                    ${badge}
+                    <div class="meta">📍 <a class="nav-link" href="${mapsUrl}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escHtml(r.address)}</a></div>
+                    <span class="tag-cuisine ${cuisineClass(r.cuisine)}">${escHtml(r.cuisine)}</span>
+                </div>`;
+            }
+            const mapsUrl = `https://maps.google.com/?q=${encodeURIComponent(x.name + ' ' + x.address)}`;
+            const rating = x.rating ? ` · ⭐ ${x.rating}${x.count ? ` (${x.count})` : ''}` : '';
+            return `
+                <div class="rest-card" data-id="${x.id}" onclick="focusGoogle('${x.id}')">
+                    <div class="name"><span class="g-badge">Google</span>${escHtml(x.name)}</div>
+                    ${badge}
+                    <div class="meta">📍 <a class="nav-link" href="${mapsUrl}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${escHtml(x.address)}</a></div>
+                    <div class="meta">${escHtml(x.type || '')}${rating}</div>
+                    <button class="g-save-btn" onclick="event.stopPropagation();saveGooglePlace('${x.id}')">＋ 收藏到我的地图</button>
+                </div>`;
+        }).join('');
+    }
+
+    function findCand(id) { return routeState && routeState.cands[routeState.sel].find(c => c.id === id); }
+
+    function openGoogleInfo(mk, c) {
+        const mapsUrl = `https://maps.google.com/?q=${encodeURIComponent(c.name + ' ' + c.address)}`;
+        infoWindow.setContent(`
+            <div class="info-window-content">
+                <h4 style="cursor:pointer;text-decoration:underline dotted;" onclick="highlightCard('${c.id}')">${escHtml(c.name)}</h4>
+                <p>📍 <a class="iw-nav" href="${mapsUrl}" target="_blank" rel="noopener">${escHtml(c.address)}</a></p>
+                <p>🚗 绕路约 ${c.detourMin} 分钟${c.rating ? ' · ⭐ ' + c.rating : ''}</p>
+                <button class="g-save-btn" onclick="saveGooglePlace('${c.id}')">＋ 收藏到我的地图</button>
+            </div>`);
+        infoWindow.open(map, mk);
+    }
+    function focusGoogle(id) {
+        const mk = gMarkers.find(m => m._id === id), c = findCand(id);
+        if (mk && c) { openGoogleInfo(mk, c); map.panTo({ lat: c.lat, lng: c.lng }); }
+    }
+    function highlightCard(id) {
+        infoWindow.close();
+        const card = document.querySelector(`.rest-card[data-id="${id}"]`);
+        if (!card) return;
+        restorePanel();
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        card.style.outline = '2.5px solid #e8472a';
+        setTimeout(() => { card.style.outline = ''; }, 1800);
+    }
+    function saveGooglePlace(id) {
+        const c = findCand(id); if (!c) return;
+        infoWindow.close();
+        openNewForm();
+        document.getElementById('add-name').value = c.name;
+        document.getElementById('add-address').value = c.address;
+    }
+
+    async function selectRoute(i) {
+        if (!routeState || i === routeState.sel) return;
+        routeState.sel = i;
+        if (!routeState.cands[i]) {
+            showMapMsg('正在计算这条路线的沿途餐厅…', false);
+            await computeCandidates(i);
+        }
+        showRoute();
+    }
+    function setRouteLimit(m) { routeState.limit = m; showRoute(); }
+
+    // Address suggestions while typing (Places Autocomplete, debounced)
+    function setupPlaceAC(input, withHere) {
+        const menu = input.parentElement.querySelector('.dd-menu');
+        let timer = null, token = null, items = [];
+        const newToken = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
+        const hide = () => menu.classList.remove('open');
+        function render() {
+            if (!items.length) { hide(); return; }
+            menu.innerHTML = items.map((it, i) => it.here
+                ? `<div class="dd-item" data-i="${i}"><div class="ac-main">📍 当前位置</div></div>`
+                : `<div class="dd-item" data-i="${i}"><div class="ac-main">${escHtml(it.main)}</div>${it.sub ? `<div class="ac-sub">${escHtml(it.sub)}</div>` : ''}</div>`).join('');
+            menu.classList.add('open');
+        }
+        async function fetchAC(q) {
+            const c = map ? map.getCenter() : null;
+            try {
+                const d = await gpost('https://places.googleapis.com/v1/places:autocomplete', {
+                    input: q, sessionToken: token,
+                    ...(c ? { locationBias: { circle: { center: { latitude: c.lat(), longitude: c.lng() }, radius: 50000 } } } : {})
+                }, 'suggestions.placePrediction.placeId,suggestions.placePrediction.text,suggestions.placePrediction.structuredFormat');
+                if (input.value.trim() !== q) return;   // stale response
+                items = (d.suggestions || []).filter(x => x.placePrediction).slice(0, 5).map(x => {
+                    const p = x.placePrediction, sf = p.structuredFormat || {};
+                    return { placeId: p.placeId, text: p.text ? p.text.text : '',
+                             main: sf.mainText ? sf.mainText.text : (p.text ? p.text.text : ''),
+                             sub: sf.secondaryText ? sf.secondaryText.text : '' };
+                });
+                render();
+            } catch (e) { console.error(e); hide(); }
+        }
+        input.addEventListener('focus', () => {
+            token = newToken();
+            if (withHere && !input.value.trim()) { items = [{ here: true }]; render(); }
+        });
+        input.addEventListener('input', () => {
+            delete input.dataset.placeId;
+            clearTimeout(timer);
+            const q = input.value.trim();
+            if (q.length < 2) { items = withHere && !q ? [{ here: true }] : []; render(); return; }
+            timer = setTimeout(() => fetchAC(q), 350);
+        });
+        input.addEventListener('blur', () => hideAfterBlur(menu, hide));
+        onMenuPick(menu, el => {
+            const it = items[+el.dataset.i];
+            if (it.here) { input.value = ''; delete input.dataset.placeId; }
+            else { input.value = it.text; input.dataset.placeId = it.placeId; }
+            token = newToken();   // selection ends the session
+            hide(); input.blur();
+        });
+    }
+    setupPlaceAC(document.getElementById('rt-from'), true);
+    setupPlaceAC(document.getElementById('rt-to'), false);
+    setupPlaceAC(document.getElementById('rt-via'), false);
+
+    function clearRoute() {
+        routeState = null;
+        routeLines.forEach(l => l.setMap(null)); routeLines = [];
+        gMarkers.forEach(m => { try { m.map = null; } catch (e) {} }); gMarkers = [];
+        const bar = document.getElementById('route-bar');
+        bar.classList.remove('visible'); bar.innerHTML = '';
+    }
+    function exitRoute() { clearRoute(); applyFilters(); }
+
+    // Menu tap handling: tap picks an item, drag scrolls the list instead of selecting
+    function onMenuPick(menu, pick) {
+        let startY = 0, moved = false;
+        menu.addEventListener('touchstart', e => { moved = false; startY = e.touches[0].clientY; menu.dataset.touching = '1'; }, { passive: true });
+        menu.addEventListener('touchmove',  e => { if (Math.abs(e.touches[0].clientY - startY) > 8) moved = true; }, { passive: true });
+        menu.addEventListener('touchend',   e => {
+            menu.dataset.touching = '';
+            if (moved) return;                       // it was a scroll, not a tap
+            const item = e.target.closest('.dd-item');
+            if (item) { e.preventDefault(); pick(item); }
+        });
+        menu.addEventListener('click', e => {        // desktop / mouse
+            const item = e.target.closest('.dd-item');
+            if (item) pick(item);
+        });
+    }
+    function hideAfterBlur(menu, hide) {
+        setTimeout(() => { if (menu.dataset.touching !== '1') hide(); }, 200);
+    }
+
+    // Custom dropdowns for 菜式 / 标签 (options come from the hidden datalists)
+    function setupDropdown(input) {
+        const wrap  = input.parentElement;
+        const menu  = wrap.querySelector('.dd-menu');
+        const arrow = wrap.querySelector('.dd-arrow');
+        const listId = input.dataset.dd;
+        const isTag = input.id === 'add-tag-input';
+
+        function options(filter) {
+            const dl = document.getElementById(listId);
+            let opts = dl ? [...dl.options].map(o => o.value) : [];
+            if (isTag) opts = opts.filter(t => !formTags.has(t));
+            const q = filter ? input.value.trim().toLowerCase() : '';
+            return q ? opts.filter(o => o.toLowerCase().includes(q)) : opts;
+        }
+        function show(filter) {
+            const opts = options(filter);
+            if (!opts.length) { menu.classList.remove('open'); return; }
+            menu.innerHTML = opts.map(o => `<div class="dd-item">${escHtml(o)}</div>`).join('');
+            menu.classList.add('open');
+        }
+        function hide() { menu.classList.remove('open'); }
+
+        // Tap arrow: toggle full list
+        arrow.addEventListener('pointerdown', e => {
+            e.preventDefault();
+            if (menu.classList.contains('open')) hide(); else show(false);
+        });
+        input.addEventListener('focus', () => show(false));
+        input.addEventListener('input', () => show(true));
+        input.addEventListener('blur', () => hideAfterBlur(menu, hide));
+        onMenuPick(menu, item => {
+            input.value = item.textContent;
+            hide();
+            if (isTag) addTagToForm();
+        });
+    }
+    document.querySelectorAll('input[data-dd]').forEach(setupDropdown);
+
+    // Drag the orange header down to force-refresh (works in home-screen app)
+    (function () {
+        const header = document.querySelector('header');
+        const ind = document.getElementById('ptr-indicator');
+        const TRIGGER = 70;
+        let startY = null, dy = 0;
+        header.addEventListener('touchstart', e => { startY = e.touches[0].clientY; dy = 0; }, { passive: true });
+        header.addEventListener('touchmove', e => {
+            if (startY === null) return;
+            dy = Math.max(0, e.touches[0].clientY - startY);
+            const y = Math.min(dy, 120) - 60;
+            ind.style.transform = `translate(-50%, ${y}px)`;
+            ind.textContent = dy > TRIGGER ? '↻ 松开刷新' : '↓ 下拉刷新';
+        }, { passive: true });
+        header.addEventListener('touchend', () => {
+            if (startY === null) return;
+            if (dy > TRIGGER) {
+                ind.textContent = '刷新中…';
+                ind.style.transform = 'translate(-50%, 50px)';
+                // Cache-busting param so the newest index.html is fetched
+                location.replace(location.pathname + '?r=' + Date.now());
+            } else {
+                ind.style.transform = 'translate(-50%, -60px)';
+            }
+            startY = null; dy = 0;
+        });
+    })();
+
+    function focusMarker(id) {
+        const m = markers.find(m => m._id === id);
+        if (m) { openInfoWindow(m, restaurants.find(r=>r.id===id), `https://maps.google.com/?q=${encodeURIComponent((restaurants.find(r=>r.id===id)?.name||'')+' '+(restaurants.find(r=>r.id===id)?.address||''))}`); map.panTo(m.position || m.getPosition()); }
+    }
+</script>
+</body>
+</html>
