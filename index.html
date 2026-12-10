@@ -601,6 +601,12 @@
             border-radius: 10px; font-size: 0.85rem; cursor: pointer;
         }
         .dev-all:disabled { opacity: 0.6; }
+        .dev-signout {
+            width: 100%; margin-top: 10px; padding: 10px;
+            background: #e8472a; border: none; color: white;
+            border-radius: 10px; font-size: 0.88rem; font-weight: 600; cursor: pointer;
+        }
+        .dev-signout:active { background: #d13d22; }
         .dev-note { font-size: 0.76rem; color: #aaa; margin: 2px 2px 8px; }
         .dev-name-btn {
             background: none; border: none; padding: 0; cursor: pointer;
@@ -705,7 +711,7 @@
 <header>
     <span>🍜</span>
     <h1>Irvine Food Map</h1>
-    <span id="app-ver">3.1</span>
+    <span id="app-ver">3.2</span>
     <button id="route-btn" onclick="openRouteModal()" title="沿途找餐厅">🧭</button>
     <button id="add-btn" onclick="openNewForm()" title="添加餐厅">＋</button>
 </header>
@@ -1400,7 +1406,11 @@
         const sum  = document.getElementById('settings-sum');
         if (!body) return;
         sum.textContent = devList.length ? `（${devList.length} 台设备）` : '';
-        if (!devList.length) { body.innerHTML = '<div class="dev-note">正在读取设备…</div>'; return; }
+        const signOutBtn = '<button class="dev-signout" onclick="signOutSelf()">退出登录</button>';
+        if (!devList.length) {
+            body.innerHTML = '<div class="dev-note">正在读取设备…</div>' + signOutBtn;
+            return;
+        }
         const me = myDeviceId();
         body.innerHTML = '<div class="dev-note">已登录这个地图的设备 · 点名字可以改昵称</div>' +
             devList.map(d => {
@@ -1429,7 +1439,8 @@
                 </div>`;
             }).join('') +
             `<button class="dev-all" id="dev-all-btn" onclick="signOutAllDevices()"${devBusy ? ' disabled' : ''}>` +
-            (devBusy ? '正在退出…' : `退出全部 ${devList.length} 台设备`) + '</button>';
+            (devBusy ? '正在退出…' : `退出全部 ${devList.length} 台设备`) + '</button>' +
+            signOutBtn;
     }
 
     function editDeviceName(id) {
@@ -1446,6 +1457,17 @@
         db.collection(DEV_COL).doc(id).update({ name: name })
             .catch(e => alert('保存失败：' + (e.code || e.message)));
         renderSettings();
+    }
+
+    // Sign this device out: drop its record, forget the cached home position,
+    // then sign out of Firebase and come back to the login screen.
+    async function signOutSelf() {
+        if (!confirm('退出登录？下次打开这个地图需要重新输入邮箱和密码。')) return;
+        try { await db.collection(DEV_COL).doc(myDeviceId()).delete(); } catch (e) {}
+        if (unsubMe) { unsubMe(); unsubMe = null; }
+        try { localStorage.removeItem('homePos'); } catch (e) {}
+        try { await auth.signOut(); } catch (e) {}
+        location.reload();
     }
 
     function signOutDevice(id) {
