@@ -716,7 +716,7 @@
 <header>
     <span>🍜</span>
     <h1>Irvine Food Map</h1>
-    <span id="app-ver">3.3</span>
+    <span id="app-ver">3.4</span>
     <button id="route-btn" onclick="openRouteModal()" title="沿途找餐厅">🧭</button>
     <button id="add-btn" onclick="openNewForm()" title="添加餐厅">＋</button>
 </header>
@@ -1015,7 +1015,11 @@
         },
     ];
     // Which region chip is active (null = none)
-    let activeRegion = null;
+    // A region chip is on when every one of its cities is selected, so several
+    // regions can be on at once and they stay in step with the city chips.
+    function regionActive(r) {
+        return r.cities.length > 0 && r.cities.every(c => activeCityFilters.has(c));
+    }
 
     // 外地 regions: restaurants auto-assigned by distance from center (not by city name)
     const AWAY_REGIONS = [
@@ -1714,9 +1718,9 @@
     function updateFilterChips() {
         const cityEl = document.getElementById('city-filters');
         // 全部
-        let html = chip('city','all','全部', activeCityFilters.size===0 && !activeRegion && !activeAway.size);
+        let html = chip('city','all','全部', activeCityFilters.size===0 && !activeAway.size);
         // Region chips (after 全部, before individual cities)
-        REGIONS.forEach(r => html += regionChip(r.id, r.label, activeRegion === r.id));
+        REGIONS.forEach(r => html += regionChip(r.id, r.label, regionActive(r)));
         // Individual cities (sorted)
         sortCities(Array.from(allCities)).forEach(c => html += chip('city', c, c, activeCityFilters.has(c)));
         const keepScroll = cityEl.scrollTop;
@@ -1779,29 +1783,25 @@
         }
 
         if (type === 'away') {
-            activeRegion = null; activeCityFilters.clear();
+            activeCityFilters.clear();
             if (activeAway.has(value)) activeAway.delete(value);
             else { activeAway.add(value); setScopeQuiet(false); }
         } else if (type === 'region') {
             activeAway.clear();
-            // Toggle region: selecting same one deactivates it
-            if (activeRegion === value) {
-                activeRegion = null;
-                activeCityFilters.clear();
-            } else {
-                activeRegion = value;
-                activeCityFilters.clear();
-                // Load the region's cities into activeCityFilters
-                const region = REGIONS.find(r => r.id === value);
-                if (region) {
+            const region = REGIONS.find(r => r.id === value);
+            if (region) {
+                // tap to add the region's cities, tap again to take them away;
+                // other regions already chosen are left alone
+                if (regionActive(region)) {
+                    region.cities.forEach(c => activeCityFilters.delete(c));
+                } else {
                     region.cities.forEach(c => activeCityFilters.add(c));
                     rememberCities(region.cities);
                     citiesJumpTop = true;
                 }
             }
         } else if (type === 'city') {
-            // Selecting an individual city clears any active region
-            activeRegion = null; activeAway.clear();
+            activeAway.clear();
             // A city with only non-local restaurants (not yet in any 外地区): switch to 全部 so it shows
             if (value !== 'all' && !activeCityFilters.has(value) &&
                 !restaurants.some(r => r.city === value && isLocalRestaurant(r))) setScopeQuiet(false);
@@ -1819,7 +1819,7 @@
     }
     function clearAllFilters() {
         activeCityFilters.clear(); activeCuisineFilters.clear(); activeTagFilters.clear();
-        activeRegion = null; activeAway.clear();
+        activeAway.clear();
         document.getElementById('name-search').value = '';
         updateFilterChips(); applyFilters();
     }
