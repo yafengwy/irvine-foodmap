@@ -17,6 +17,10 @@
     <style>
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
         html, body { height: 100%; width: 100%; }
+        /* Safari inflates full-width blocks of text on its own, which blew the
+           filter headings up on the unfolded screen while the chips stayed put.
+           Sizes come from this stylesheet only. */
+        html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
         html, body { height: 100dvh; }
         html { background: #e8472a; }
         body {
@@ -716,7 +720,7 @@
 <header>
     <span>🍜</span>
     <h1>Irvine Food Map</h1>
-    <span id="app-ver">3.5</span>
+    <span id="app-ver">3.6</span>
     <button id="route-btn" onclick="openRouteModal()" title="沿途找餐厅">🧭</button>
     <button id="add-btn" onclick="openNewForm()" title="添加餐厅">＋</button>
 </header>
@@ -2750,6 +2754,23 @@
     document.querySelectorAll('input[data-dd]').forEach(setupDropdown);
 
     // Drag the orange header down to force-refresh (works in home-screen app)
+    // Unfolding or rotating changes the width after the page was laid out, so
+    // the three-row city box keeps the height it measured at the old width.
+    (function () {
+        let t = null;
+        function relayout() {
+            clearTimeout(t);
+            t = setTimeout(() => {
+                try {
+                    if (currentUser) updateFilterChips();
+                } catch (e) { /* not signed in yet, or scripts still loading */ }
+            }, 150);
+        }
+        window.addEventListener('resize', relayout);
+        window.addEventListener('orientationchange', relayout);
+        if (window.visualViewport) window.visualViewport.addEventListener('resize', relayout);
+    })();
+
     (function () {
         const header = document.querySelector('header');
         const ind = document.getElementById('ptr-indicator');
