@@ -716,7 +716,7 @@
 <header>
     <span>🍜</span>
     <h1>Irvine Food Map</h1>
-    <span id="app-ver">3.4</span>
+    <span id="app-ver">3.5</span>
     <button id="route-btn" onclick="openRouteModal()" title="沿途找餐厅">🧭</button>
     <button id="add-btn" onclick="openNewForm()" title="添加餐厅">＋</button>
 </header>
@@ -941,6 +941,16 @@
     let currentUser = null;
     let unsubData = null;
 
+    // Keep the sign-in across launches. The default is already LOCAL, but asking
+    // for it explicitly surfaces the failure instead of silently dropping to a
+    // session-only sign-in, and persistent storage stops iOS evicting it.
+    const authReady = auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL)
+        .catch(e => console.error('auth persistence', e));
+    if (navigator.storage && navigator.storage.persist) {
+        navigator.storage.persisted().then(ok => { if (!ok) navigator.storage.persist(); })
+            .catch(() => {});
+    }
+
     auth.onAuthStateChanged(user => {
         currentUser = user;
         document.body.classList.toggle('authed', !!user);
@@ -960,7 +970,7 @@
         const btn   = document.getElementById('login-btn');
         if (!email || !pass) { msg.textContent = '请输入邮箱和密码'; return; }
         btn.disabled = true; msg.textContent = '';
-        auth.signInWithEmailAndPassword(email, pass)
+        authReady.then(() => auth.signInWithEmailAndPassword(email, pass))
             .catch(e => {
                 msg.textContent = (e.code === 'auth/invalid-credential' || e.code === 'auth/wrong-password' || e.code === 'auth/user-not-found')
                     ? '邮箱或密码错误' : '登录失败：' + e.code;
@@ -1358,20 +1368,26 @@
         if (!currentUser) return;
         const id = myDeviceId(), ref = db.collection(DEV_COL).doc(id);
         const info = await deviceLabel();
+        const now = firebase.firestore.FieldValue.serverTimestamp();
         try {
-            const snap = await ref.get();
-            const now = firebase.firestore.FieldValue.serverTimestamp();
-            if (!snap.exists || snap.data().revoked) {
-                await ref.set({ uid: currentUser.uid, auto: info.auto, sys: info.sys,
-                                first: now, last: now, revoked: false });
-            } else {
-                await ref.update({ uid: currentUser.uid, auto: info.auto, sys: info.sys, last: now });
-            }
+            let known = null;
+            try { known = await ref.get({ source: 'server' }); }
+            catch (e) { try { known = await ref.get(); } catch (e2) {} }
+            // revoked is always cleared here: a device that has just signed in is
+            // signed in, whatever flag an earlier "sign out" left behind
+            const data = { uid: currentUser.uid, auto: info.auto, sys: info.sys,
+                           last: now, revoked: false };
+            // merge keeps the original first-login date when the record is there
+            if (!known || !known.exists || !known.data().first) data.first = now;
+            await ref.set(data, { merge: true });
         } catch (e) { console.error('device register', e); return; }
 
         // this device's own record: a Sign Out from anywhere lands here
         if (unsubMe) unsubMe();
-        unsubMe = ref.onSnapshot(d => {
+        unsubMe = ref.onSnapshot({ includeMetadataChanges: false }, d => {
+            // ignore anything still local or cached, so a stale flag from an
+            // earlier session can never bounce a device at startup
+            if (d.metadata.fromCache || d.metadata.hasPendingWrites) return;
             if (d.exists && d.data().revoked) {
                 ref.delete().catch(() => {});
                 if (unsubMe) { unsubMe(); unsubMe = null; }
